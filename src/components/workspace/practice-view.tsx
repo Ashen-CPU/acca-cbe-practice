@@ -1011,54 +1011,37 @@ function QuestionDisplay({
   const handleTextMouseUp = () => {
     if (annotationMode === 'none') return
 
-    // ERASER MODE: Remove individual highlights on click
-    if (annotationMode === 'eraser') {
+    // HIGHLIGHT/STRIKETHROUGH MODE — needs selection range
+    if (annotationMode.startsWith('highlight-') || annotationMode === 'strikethrough') {
       const selection = window.getSelection()
-      if (selection && !selection.isCollapsed) {
-        // If user selected text, find and remove highlight spans within selection
-        const range = selection.getRangeAt(0)
-        const container = range.commonAncestorContainer
-        const parent = container.nodeType === 3 ? container.parentElement : container as HTMLElement
-        if (parent) {
-          // Find all highlight/strikethrough spans in the selection and unwrap them
-          const highlights = (parent.closest('[data-question-text]') || parent).querySelectorAll('span.highlight-yellow, span.highlight-rose, span.highlight-sky, span.strikethrough-text')
-          highlights.forEach(span => {
-            if (range.intersectsNode(span)) {
-              const textNode = document.createTextNode(span.textContent || '')
-              span.parentNode?.replaceChild(textNode, span)
-            }
-          })
-        }
-        selection?.removeAllRanges()
-        return
+      if (!selection || selection.isCollapsed) return
+      const range = selection.getRangeAt(0)
+      const span = document.createElement('span')
+      if (annotationMode.startsWith('highlight-')) {
+        const color = annotationMode.replace('highlight-', '')
+        span.className = `highlight-${color}`
+      } else if (annotationMode === 'strikethrough') {
+        span.className = 'strikethrough-text'
       }
-      // If just a click (no selection), check if clicked on a highlight span
-      const anchor = selection?.anchorNode?.parentElement
-      if (anchor && (anchor.classList.contains('highlight-yellow') || anchor.classList.contains('highlight-rose') || anchor.classList.contains('highlight-sky') || anchor.classList.contains('strikethrough-text'))) {
-        const textNode = document.createTextNode(anchor.textContent || '')
-        anchor.parentNode?.replaceChild(textNode, anchor)
-        selection?.removeAllRanges()
+      try {
+        range.surroundContents(span)
+      } catch {
+        // Cross-element selection - just clear
       }
-      return
-    }
-
-    // HIGHLIGHT/STRIKETHROUGH MODE
-    const selection = window.getSelection()
-    if (!selection || selection.isCollapsed) return
-    const range = selection.getRangeAt(0)
-    const span = document.createElement('span')
-    if (annotationMode.startsWith('highlight-')) {
-      const color = annotationMode.replace('highlight-', '')
-      span.className = `highlight-${color}`
-    } else if (annotationMode === 'strikethrough') {
-      span.className = 'strikethrough-text'
-    }
-    try {
-      range.surroundContents(span)
-    } catch {
-      // Cross-element selection - just clear
-    }
     selection.removeAllRanges()
+  }
+
+  // ERASER MODE — use onClick to get the exact element clicked, not selection
+  const handleTextClick = (e: React.MouseEvent) => {
+    if (annotationMode !== 'eraser') return
+    const target = e.target as HTMLElement
+    // Walk up from clicked element to find a highlight/strikethrough span
+    const highlightSpan = target.closest('span.highlight-yellow, span.highlight-rose, span.highlight-sky, span.strikethrough-text') as HTMLElement | null
+    if (highlightSpan) {
+      // Unwrap only THIS specific highlight span
+      const textNode = document.createTextNode(highlightSpan.textContent || '')
+      highlightSpan.parentNode?.replaceChild(textNode, highlightSpan)
+    }
   }
 
   return (
@@ -1080,6 +1063,7 @@ function QuestionDisplay({
         <div className="text-base font-medium text-white leading-relaxed"
           data-question-text
           onMouseUp={handleTextMouseUp}
+          onClick={handleTextClick}
           dangerouslySetInnerHTML={{ __html: question.text }} />
         {/* For questions without HTML, also render as plain text fallback */}
         {question.text.includes('<') ? null : null}
