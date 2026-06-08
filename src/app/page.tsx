@@ -1,11 +1,13 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import { useAppStore } from '@/stores/app-store'
 import { LoginView } from '@/components/dashboard/login-view'
 import { DashboardView } from '@/components/dashboard/dashboard-view'
 import { SubjectView } from '@/components/dashboard/subject-view'
 import { PracticeView } from '@/components/workspace/practice-view'
 import { NotebookView } from '@/components/workspace/notebook-view'
+import { HistoryView } from '@/components/workspace/history-view'
 
 export default function Home() {
   const { currentView } = useAppStore()
@@ -13,31 +15,18 @@ export default function Home() {
   switch (currentView.type) {
     case 'login':
       return <LoginView />
-
     case 'dashboard':
       return <DashboardView />
-
     case 'subject':
       return <SubjectView subjectId={currentView.subjectId} />
-
     case 'workspace':
-      // We need to determine the workspace type, so we use a wrapper
-      return <WorkspaceRouter workspaceId={currentView.workspaceId} />
-
+      return <WorkspaceLoader workspaceId={currentView.workspaceId} />
+    case 'history':
+      return <HistoryView workspaceId={currentView.workspaceId} />
     default:
       return <LoginView />
   }
 }
-
-function WorkspaceRouter({ workspaceId }: { workspaceId: string }) {
-  // We'll read workspace type from the API and render the appropriate view
-  // For simplicity, we'll use a client-side approach
-  const { currentView } = useAppStore()
-  // We'll render based on a state that gets populated after fetch
-  return <WorkspaceLoader workspaceId={workspaceId} />
-}
-
-import { useEffect, useState } from 'react'
 
 function WorkspaceLoader({ workspaceId }: { workspaceId: string }) {
   const [workspaceType, setWorkspaceType] = useState<string | null>(null)
@@ -60,8 +49,8 @@ function WorkspaceLoader({ workspaceId }: { workspaceId: string }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="animate-pulse text-slate-400">Loading workspace...</div>
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <div className="animate-pulse text-slate-500">Loading workspace...</div>
       </div>
     )
   }
@@ -69,6 +58,5 @@ function WorkspaceLoader({ workspaceId }: { workspaceId: string }) {
   if (workspaceType === 'PRACTICE') {
     return <PracticeView workspaceId={workspaceId} />
   }
-
   return <NotebookView workspaceId={workspaceId} />
 }

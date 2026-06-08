@@ -71,13 +71,13 @@ export async function GET() {
     })
 
     const bizWs1 = await db.workspace.create({
-      data: { chapterId: bizCh1.id, name: 'Mock Exam 1', type: 'PRACTICE', description: 'Section A & B practice test — 45 min', order: 0 },
+      data: { chapterId: bizCh1.id, name: 'Mock Exam 1', type: 'PRACTICE', description: 'Section A & B practice test — 45 min', timeLimit: 2700, order: 0 },
     })
     const bizWs2 = await db.workspace.create({
       data: { chapterId: bizCh1.id, name: 'Study Notes', type: 'NOTEBOOK', description: 'Your workspace for business org notes', order: 1 },
     })
     const bizWs3 = await db.workspace.create({
-      data: { chapterId: bizCh2.id, name: 'Mock Exam 1', type: 'PRACTICE', description: 'Management & Leadership test — 30 min', order: 0 },
+      data: { chapterId: bizCh2.id, name: 'Mock Exam 1', type: 'PRACTICE', description: 'Management & Leadership test — 30 min', timeLimit: 1800, order: 0 },
     })
 
     // Business Mock Exam 1 Questions
@@ -203,7 +203,7 @@ The board has asked you to advise on the most appropriate organisational structu
     })
 
     const taxWs1 = await db.workspace.create({
-      data: { chapterId: taxCh1.id, name: 'Income Tax Mock', type: 'PRACTICE', description: 'Income tax calculations — 40 min', order: 0 },
+      data: { chapterId: taxCh1.id, name: 'Income Tax Mock', type: 'PRACTICE', description: 'Income tax calculations — 40 min', timeLimit: 2400, order: 0 },
     })
     const taxWs2 = await db.workspace.create({
       data: { chapterId: taxCh1.id, name: 'Tax Worksheets', type: 'NOTEBOOK', description: 'Spreadsheet workspace for tax computations', order: 1 },
@@ -289,7 +289,7 @@ Sarah has no other income or deductions.`
       data: { subjectId: fr.id, name: 'IFRS Standards', order: 0 },
     })
     const frWs1 = await db.workspace.create({
-      data: { chapterId: frCh1.id, name: 'IFRS Practice', type: 'PRACTICE', description: 'IFRS standards mock exam — 50 min', order: 0 },
+      data: { chapterId: frCh1.id, name: 'IFRS Practice', type: 'PRACTICE', description: 'IFRS standards mock exam — 50 min', timeLimit: 3000, order: 0 },
     })
     const frWs2 = await db.workspace.create({
       data: { chapterId: frCh1.id, name: 'FR Notes', type: 'NOTEBOOK', description: 'IFRS study notes and workings', order: 1 },
@@ -351,7 +351,7 @@ Sarah has no other income or deductions.`
       data: { subjectId: audit.id, name: 'Audit Framework', order: 0 },
     })
     const auditWs1 = await db.workspace.create({
-      data: { chapterId: auditCh1.id, name: 'Audit Practice', type: 'PRACTICE', description: 'Audit framework mock exam — 35 min', order: 0 },
+      data: { chapterId: auditCh1.id, name: 'Audit Practice', type: 'PRACTICE', description: 'Audit framework mock exam — 35 min', timeLimit: 2100, order: 0 },
     })
     const auditWs2 = await db.workspace.create({
       data: { chapterId: auditCh1.id, name: 'Audit Notes', type: 'NOTEBOOK', description: 'Audit study workspace', order: 1 },
