@@ -288,7 +288,26 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
     } catch (error) { console.error('Retake reload error:', error) }
   }
 
-  const navigateQuestion = (idx: number) => { recordQuestionTime(); setCurrentQ(idx) }
+  // ─── ANNOTATION PERSISTENCE ─────────────────
+  // Stores annotated HTML (with highlight/strikethrough spans) per question
+  const annotatedHtmlRef = useRef<Map<string, string>>(new Map())
+
+  const saveCurrentAnnotations = useCallback(() => {
+    const qEl = document.querySelector('[data-question-text]')
+    const caseEl = document.querySelector('[data-case-text]')
+    if (workspace?.questions?.[currentQ]) {
+      const qId = workspace.questions[currentQ].id
+      if (qEl) annotatedHtmlRef.current.set(qId, qEl.innerHTML)
+      if (caseEl) annotatedHtmlRef.current.set(qId + '-case', caseEl.innerHTML)
+    }
+  }, [workspace?.questions, currentQ])
+
+  const navigateQuestion = (idx: number) => {
+    // Save current question's annotations before switching
+    saveCurrentAnnotations()
+    recordQuestionTime()
+    setCurrentQ(idx)
+  }
 
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60); const s = seconds % 60
@@ -851,14 +870,40 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
               <div className="h-full overflow-y-auto bg-slate-900/30 p-4 sm:p-6">
                 <Badge className="bg-blue-500/10 text-blue-400 border-blue-500/20 mb-3">Case Study — Section {currentQuestion.section}</Badge>
                 <div className="text-slate-300 text-sm leading-relaxed"
-                  dangerouslySetInnerHTML={{ __html: currentQuestion.caseContent }} />
+                  data-case-text
+                  onMouseUp={() => {
+                    if (annotationMode.startsWith('highlight-') || annotationMode === 'strikethrough') {
+                      const selection = window.getSelection()
+                      if (!selection || selection.isCollapsed) return
+                      const range = selection.getRangeAt(0)
+                      const span = document.createElement('span')
+                      if (annotationMode.startsWith('highlight-')) {
+                        span.className = `highlight-${annotationMode.replace('highlight-', '')}`
+                      } else if (annotationMode === 'strikethrough') {
+                        span.className = 'strikethrough-text'
+                      }
+                      try { range.surroundContents(span); saveCurrentAnnotations() } catch { /* cross-element */ }
+                      selection.removeAllRanges()
+                    }
+                  }}
+                  onClick={(e) => {
+                    if (annotationMode !== 'eraser') return
+                    const target = e.target as HTMLElement
+                    const hs = target.closest('span.highlight-yellow, span.highlight-rose, span.highlight-sky, span.strikethrough-text') as HTMLElement | null
+                    if (hs) {
+                      hs.parentNode?.replaceChild(document.createTextNode(hs.textContent || ''), hs)
+                      saveCurrentAnnotations()
+                    }
+                  }}
+                  dangerouslySetInnerHTML={{ __html: annotatedHtmlRef.current.get(currentQuestion.id + '-case') || currentQuestion.caseContent }} />
               </div>
             </Panel>
             <PanelResizeHandle />
             <Panel defaultSize={55} minSize={30}>
               <div className="h-full overflow-y-auto p-4 sm:p-6">
                 <QuestionDisplay question={currentQuestion} questionIndex={currentQ} totalQuestions={questions.length}
-                  answers={answers} onSelectOption={handleSelectOption} annotationMode={annotationMode} />
+                  answers={answers} onSelectOption={handleSelectOption} annotationMode={annotationMode}
+                  annotatedHtmlMap={annotatedHtmlRef.current} onAnnotationChange={saveCurrentAnnotations} />
               </div>
             </Panel>
           </PanelGroup>
@@ -867,7 +912,8 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
           <div className="flex-1 overflow-y-auto">
             <div className="max-w-3xl mx-auto p-4 sm:p-6">
               <QuestionDisplay question={currentQuestion} questionIndex={currentQ} totalQuestions={questions.length}
-                answers={answers} onSelectOption={handleSelectOption} annotationMode={annotationMode} />
+                answers={answers} onSelectOption={handleSelectOption} annotationMode={annotationMode}
+                annotatedHtmlMap={annotatedHtmlRef.current} onAnnotationChange={saveCurrentAnnotations} />
             </div>
           </div>
         )}
@@ -1080,7 +1126,8 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
 
 // ─── Question Display Component ─────────────────
 function QuestionDisplay({
-  question, questionIndex, totalQuestions, answers, onSelectOption, annotationMode
+  question, questionIndex, totalQuestions, answers, onSelectOption, annotationMode,
+  annotatedHtmlMap, onAnnotationChange
 }: {
   question: Question | undefined
   questionIndex: number
@@ -1088,6 +1135,8 @@ function QuestionDisplay({
   answers: Record<string, string>
   onSelectOption: (questionId: string, optionId: string) => void
   annotationMode: AnnotationMode
+  annotatedHtmlMap: Map<string, string>
+  onAnnotationChange: () => void
 }) {
   if (!question) return null
 
@@ -1108,6 +1157,8 @@ function QuestionDisplay({
       }
       try {
         range.surroundContents(span)
+        // Persist the annotated HTML after each highlight/strikethrough
+        onAnnotationChange()
       } catch {
         // Cross-element selection - just clear
       }
@@ -1124,6 +1175,8 @@ function QuestionDisplay({
       // Unwrap only THIS specific highlight span
       const textNode = document.createTextNode(highlightSpan.textContent || '')
       highlightSpan.parentNode?.replaceChild(textNode, highlightSpan)
+      // Persist the change after erasing
+      onAnnotationChange()
     }
   }
 
@@ -1147,9 +1200,9 @@ function QuestionDisplay({
           data-question-text
           onMouseUp={handleTextMouseUp}
           onClick={handleTextClick}
-          dangerouslySetInnerHTML={{ __html: question.text }} />
+          dangerouslySetInnerHTML={{ __html: annotatedHtmlMap.get(question.id) || question.text }} />
         {/* For questions without HTML, also render as plain text fallback */}
-        {question.text.includes('<') ? null : null}
+        {(annotatedHtmlMap.get(question.id) || question.text).includes('<') ? null : null}
       </div>
 
       <div className="space-y-2.5">
