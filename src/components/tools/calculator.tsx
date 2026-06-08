@@ -106,16 +106,17 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
       .replace(/÷/g, '/')
       .replace(/\^/g, '**')
       .replace(/π/g, `(${Math.PI})`)
-      .replace(/e(?!x)/g, `(${Math.E})`)
+      .replace(/ℯ/g, `(${Math.E})`)  // Mathematical Euler symbol — unambiguous, unlike 'e'
 
     // Handle % as percentage: "800*6%" = "800*0.06"
     // Pattern: number% or )%
     jsExpr = jsExpr.replace(/([\d.]+)%/g, '($1/100)')
     // Also handle: number * number% → number * (number/100) which is already covered
 
-    // Handle implicit multiplication: 2π → 2*π, 3( → 3*(
+    // Handle implicit multiplication: 2π → 2*π, 3( → 3*(, 2ℯ → 2*ℯ
     jsExpr = jsExpr.replace(/(\d)\(/g, '$1*(')
     jsExpr = jsExpr.replace(/(\d)π/g, '$1*(' + Math.PI + ')')
+    jsExpr = jsExpr.replace(/(\d)ℯ/g, '$1*(' + Math.E + ')')
     jsExpr = jsExpr.replace(/\)(\d)/g, ')*$1')
     jsExpr = jsExpr.replace(/\)\(/g, ')*(')
 
@@ -151,8 +152,17 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
     if (Number.isInteger(num) && Math.abs(num) < 1e15) return num.toString()
     // For decimals, show up to 10 significant digits
     const formatted = parseFloat(num.toPrecision(10))
-    if (Math.abs(formatted) >= 1e15) return num.toExponential(6)
-    return formatted.toString()
+    const str = formatted.toString()
+    // Avoid scientific notation 'e' — it collides with Euler's number in expressions
+    // When result is reused (justEvaluated + operator), 'e' in the string would break
+    if (!str.includes('e') && !str.includes('E')) return str
+    // Large numbers: use full integer representation
+    if (Math.abs(formatted) >= 1) {
+      return formatted.toFixed(0)
+    }
+    // Very small numbers: enough decimal places to represent accurately
+    const decimalPlaces = Math.min(20, Math.max(0, -Math.floor(Math.log10(Math.abs(formatted))) + 10))
+    return formatted.toFixed(decimalPlaces).replace(/\.?0+$/, '')
   }
 
   // ─── BUTTON HANDLERS ──────────────────────────
@@ -279,7 +289,7 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
   }, [hasError, justEvaluated, result, expression])
 
   const handlePi = useCallback(() => appendToExpression('π'), [appendToExpression])
-  const handleE = useCallback(() => appendToExpression('e'), [appendToExpression])
+  const handleE = useCallback(() => appendToExpression('ℯ'), [appendToExpression])  // ℯ = mathematical Euler symbol (avoids collision with scientific notation 'e')
 
   const handleMemoryStore = useCallback(() => {
     const val = safeEval(expression) || parseFloat(result) || 0
