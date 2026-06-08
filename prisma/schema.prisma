@@ -12,9 +12,16 @@ model User {
   email     String    @unique
   name      String
   avatar    String?
+  xp        Int       @default(0)
+  level     Int       @default(1)
+  streak    Int       @default(0)
+  longestStreak Int   @default(0)
+  lastStudyDate String?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   subjects  Subject[]
+  badges    Badge[]
+  hashtags  Hashtag[]
 }
 
 model Subject {
@@ -54,6 +61,7 @@ model Workspace {
   type        String    @default("PRACTICE") // PRACTICE or NOTEBOOK
   description String?
   timeLimit   Int       @default(2700) // seconds, default 45 min
+  rawContent  String?   // The raw pasted content for auto-detection
   order       Int       @default(0)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -61,26 +69,29 @@ model Workspace {
   questions   Question[]
   workspaceState WorkspaceState?
   attempts    ExamAttempt[]
+  hashtags    WorkspaceHashtag[]
 
   @@map("workspaces")
 }
 
 model Question {
-  id           String    @id @default(cuid())
-  workspaceId  String
-  section      String    @default("A") // A, B, C
-  type         String    @default("MCQ") // MCQ or CASE
-  text         String
-  caseContent  String?   // For case study text (inline)
-  correctAnswer String?  // The correct option id for MCQ
-  explanation  String?
-  order        Int       @default(0)
-  points       Int       @default(1)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  options      QuestionOption[]
-  answers      Answer[]
+  id            String    @id @default(cuid())
+  workspaceId   String
+  section       String    @default("A") // A, B, C
+  type          String    @default("MCQ") // MCQ, MULTI_RESPONSE, FILL_BLANK, DRAG_DROP, DROPDOWN, HOTSPOT, HOT_AREA, NUMBER_ENTRY, CASE
+  text          String
+  caseContent   String?   // For case study text
+  correctAnswer String?   // JSON: option id, or for multi: ["id1","id2"], or text for fill-blank/number
+  explanation   String?
+  order         Int       @default(0)
+  points        Int       @default(1)
+  sourceText    String?   // Original text before MCQ conversion
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  options       QuestionOption[]
+  answers       Answer[]
+  tags          QuestionHashtag[]
 
   @@map("questions")
 }
@@ -89,7 +100,7 @@ model QuestionOption {
   id         String   @id @default(cuid())
   questionId String
   text       String
-  label      String   @default("A") // A, B, C, D
+  label      String   @default("A")
   isCorrect  Boolean  @default(false)
   order      Int      @default(0)
   question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
@@ -99,55 +110,108 @@ model QuestionOption {
 }
 
 model Answer {
-  id             String          @id @default(cuid())
-  questionId     String
-  attemptId      String?         // links to an exam attempt (null = current/unsaved)
+  id              String          @id @default(cuid())
+  questionId      String
+  attemptId       String?
   selectedOptionId String?
-  isFlagged      Boolean         @default(false)
-  isSkipped      Boolean         @default(false)
-  timeSpentMs    Int             @default(0) // milliseconds spent on this question
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  question       Question        @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  selectedOption QuestionOption? @relation(fields: [selectedOptionId], references: [id], onDelete: SetNull)
-  attempt        ExamAttempt?    @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  textAnswer      String?         // For fill-blank, number entry
+  isFlagged       Boolean         @default(false)
+  isSkipped       Boolean         @default(false)
+  timeSpentMs     Int             @default(0)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  question        Question        @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedOption  QuestionOption? @relation(fields: [selectedOptionId], references: [id], onDelete: SetNull)
+  attempt         ExamAttempt?    @relation(fields: [attemptId], references: [id], onDelete: Cascade)
 
   @@map("answers")
 }
 
 model WorkspaceState {
-  id               String    @id @default(cuid())
-  workspaceId      String    @unique
-  scratchpadContent String?  @default("")
-  spreadsheetData   String?  @default("{}") // JSON
-  wordDocContent    String?  @default("")    // HTML content
-  timerSeconds     Int?      // remaining seconds for practice mode
-  isTimerRunning    Boolean  @default(false)
-  currentQuestionIndex Int?  @default(0)
-  practiceCompleted Boolean @default(false)
-  lastAccessedAt    DateTime @default(now())
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id                  String    @id @default(cuid())
+  workspaceId         String    @unique
+  scratchpadContent   String?   @default("")
+  spreadsheetData     String?   @default("{}")
+  wordDocContent      String?   @default("")
+  timerSeconds        Int?
+  isTimerRunning      Boolean   @default(false)
+  currentQuestionIndex Int?     @default(0)
+  practiceCompleted   Boolean   @default(false)
+  highlights          String?   @default("[]") // JSON: [{text, color, questionId}]
+  lastAccessedAt      DateTime  @default(now())
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@map("workspace_states")
 }
 
 model ExamAttempt {
-  id              String    @id @default(cuid())
-  workspaceId     String
-  userId          String
-  score           Int       @default(0)       // points earned
-  totalPoints     Int       @default(0)       // total possible points
-  percentage      Float     @default(0)       // score as percentage
-  correctCount    Int       @default(0)
-  wrongCount      Int       @default(0)
-  skippedCount    Int       @default(0)
-  timeTakenSeconds Int      @default(0)       // total time taken
-  completedAt     DateTime  @default(now())
-  createdAt       DateTime  @default(now())
-  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  answers         Answer[]
+  id               String    @id @default(cuid())
+  workspaceId      String
+  userId           String
+  score            Int       @default(0)
+  totalPoints      Int       @default(0)
+  percentage       Float     @default(0)
+  correctCount     Int       @default(0)
+  wrongCount       Int       @default(0)
+  skippedCount     Int       @default(0)
+  timeTakenSeconds Int       @default(0)
+  completedAt      DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  answers          Answer[]
 
   @@map("exam_attempts")
+}
+
+model Badge {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // SPEED_DEMON, PERFECT_SECTION, COMEBACK_KING, NIGHT_OWL, STREAK_7, STREAK_30, FIRST_EXAM, etc.
+  name      String
+  earnedAt  DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+  @@map("badges")
+}
+
+model Hashtag {
+  id        String    @id @default(cuid())
+  userId    String
+  name      String    // without #
+  color     String    @default("blue") // blue, amber, green, purple, rose
+  category  String    @default("topic") // topic, difficulty, status
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceTags WorkspaceHashtag[]
+  questionTags  QuestionHashtag[]
+
+  @@unique([userId, name])
+  @@map("hashtags")
+}
+
+model WorkspaceHashtag {
+  id          String    @id @default(cuid())
+  workspaceId String
+  hashtagId   String
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  hashtag     Hashtag   @relation(fields: [hashtagId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, hashtagId])
+  @@map("workspace_hashtags")
+}
+
+model QuestionHashtag {
+  id          String    @id @default(cuid())
+  questionId  String
+  hashtagId   String
+  createdAt   DateTime  @default(now())
+  question    Question  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  hashtag     Hashtag   @relation(fields: [hashtagId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, hashtagId])
+  @@map("question_hashtags")
 }
