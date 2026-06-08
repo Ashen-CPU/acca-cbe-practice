@@ -53,12 +53,14 @@ model Workspace {
   name        String
   type        String    @default("PRACTICE") // PRACTICE or NOTEBOOK
   description String?
+  timeLimit   Int       @default(2700) // seconds, default 45 min
   order       Int       @default(0)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   chapter     Chapter   @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   questions   Question[]
   workspaceState WorkspaceState?
+  attempts    ExamAttempt[]
 
   @@map("workspaces")
 }
@@ -99,13 +101,16 @@ model QuestionOption {
 model Answer {
   id             String          @id @default(cuid())
   questionId     String
+  attemptId      String?         // links to an exam attempt (null = current/unsaved)
   selectedOptionId String?
   isFlagged      Boolean         @default(false)
   isSkipped      Boolean         @default(false)
+  timeSpentMs    Int             @default(0) // milliseconds spent on this question
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   question       Question        @relation(fields: [questionId], references: [id], onDelete: Cascade)
   selectedOption QuestionOption? @relation(fields: [selectedOptionId], references: [id], onDelete: SetNull)
+  attempt        ExamAttempt?    @relation(fields: [attemptId], references: [id], onDelete: Cascade)
 
   @@map("answers")
 }
@@ -126,4 +131,23 @@ model WorkspaceState {
   workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@map("workspace_states")
+}
+
+model ExamAttempt {
+  id              String    @id @default(cuid())
+  workspaceId     String
+  userId          String
+  score           Int       @default(0)       // points earned
+  totalPoints     Int       @default(0)       // total possible points
+  percentage      Float     @default(0)       // score as percentage
+  correctCount    Int       @default(0)
+  wrongCount      Int       @default(0)
+  skippedCount    Int       @default(0)
+  timeTakenSeconds Int      @default(0)       // total time taken
+  completedAt     DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  answers         Answer[]
+
+  @@map("exam_attempts")
 }

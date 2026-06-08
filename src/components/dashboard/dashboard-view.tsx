@@ -1,53 +1,74 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { useAppStore } from '@/stores/app-store'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
 import {
-  Briefcase, Receipt, BarChart3, ShieldCheck,
-  BookOpen, Clock, CheckCircle2, ArrowRight, FolderOpen, Plus
+  Briefcase, Receipt, BarChart3, ShieldCheck, BookOpen, Clock,
+  CheckCircle2, ArrowRight, FolderOpen, Plus, TrendingUp, Target,
+  Trophy, Flame, ChevronRight, PenTool, Play
 } from 'lucide-react'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { motion } from 'framer-motion'
 
+interface Chapter { id: string; name: string; workspaces: Workspace[] }
+interface Workspace { id: string; name: string; type: string; description: string | null }
 interface Subject {
-  id: string
-  name: string
-  description: string | null
-  color: string
-  icon: string | null
-  chapters: Chapter[]
+  id: string; name: string; description: string | null; color: string; icon: string | null; chapters: Chapter[]
 }
 
-interface Chapter {
-  id: string
-  name: string
-  workspaces: Workspace[]
-}
-
-interface Workspace {
-  id: string
-  name: string
-  type: string
-  description: string | null
+interface ExamAttemptSummary {
+  id: string; workspaceId: string; score: number; totalPoints: number; percentage: number;
+  correctCount: number; wrongCount: number; skippedCount: number; timeTakenSeconds: number;
+  completedAt: string; workspace?: { name: string; chapter?: { name: string; subject?: { name: string; color: string } } }
 }
 
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
   Briefcase, Receipt, BarChart3, ShieldCheck,
 }
 
+const COLORS = [
+  { name: 'Emerald', value: '#059669' },
+  { name: 'Red', value: '#dc2626' },
+  { name: 'Blue', value: '#2563eb' },
+  { name: 'Purple', value: '#7c3aed' },
+  { name: 'Amber', value: '#d97706' },
+  { name: 'Pink', value: '#db2777' },
+  { name: 'Teal', value: '#0d9488' },
+  { name: 'Indigo', value: '#4f46e5' },
+]
+
+const ICONS = ['Briefcase', 'Receipt', 'BarChart3', 'ShieldCheck']
+
 export function DashboardView() {
-  const { currentUser, navigate } = useAppStore()
+  const { currentUser, navigate, setExamAttempts } = useAppStore()
   const [subjects, setSubjects] = useState<Subject[]>([])
+  const [attempts, setAttempts] = useState<ExamAttemptSummary[]>([])
   const [loading, setLoading] = useState(true)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [newSubject, setNewSubject] = useState({ name: '', description: '', color: '#059669', icon: 'Briefcase' })
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const res = await fetch('/api/dashboard')
-        const data = await res.json()
-        setSubjects(data.subjects || [])
+        const [dashRes, attemptRes] = await Promise.all([
+          fetch('/api/dashboard'),
+          fetch(`/api/exam-attempt?userId=${currentUser?.id || ''}`),
+        ])
+        const dashData = await dashRes.json()
+        setSubjects(dashData.subjects || [])
+        
+        if (attemptRes.ok) {
+          const attemptData = await attemptRes.json()
+          setAttempts(attemptData)
+          setExamAttempts(attemptData)
+        }
       } catch (error) {
         console.error('Failed to fetch dashboard:', error)
       } finally {
@@ -55,105 +76,295 @@ export function DashboardView() {
       }
     }
     fetchData()
-  }, [])
+  }, [currentUser, setExamAttempts])
 
-  const getTotalWorkspaces = () => {
-    return subjects.reduce((acc, s) =>
-      acc + s.chapters.reduce((a, c) => a + c.workspaces.length, 0), 0)
+  const handleCreateSubject = async () => {
+    if (!newSubject.name.trim() || !currentUser) return
+    try {
+      const res = await fetch('/api/crud', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'createSubject',
+          data: { userId: currentUser.id, ...newSubject },
+        }),
+      })
+      if (res.ok) {
+        setCreateOpen(false)
+        setNewSubject({ name: '', description: '', color: '#059669', icon: 'Briefcase' })
+        // Refresh
+        const dashRes = await fetch('/api/dashboard')
+        const dashData = await dashRes.json()
+        setSubjects(dashData.subjects || [])
+      }
+    } catch (error) {
+      console.error('Create subject error:', error)
+    }
   }
 
-  const getPracticeWorkspaces = () => {
-    return subjects.reduce((acc, s) =>
-      acc + s.chapters.reduce((a, c) => a + c.workspaces.filter(w => w.type === 'PRACTICE').length, 0), 0)
-  }
+  const getTotalWorkspaces = () => subjects.reduce((a, s) => a + s.chapters.reduce((b, c) => b + c.workspaces.length, 0), 0)
+  const getPracticeCount = () => subjects.reduce((a, s) => a + s.chapters.reduce((b, c) => b + c.workspaces.filter(w => w.type === 'PRACTICE').length, 0), 0)
+  const getNotebookCount = () => subjects.reduce((a, s) => a + s.chapters.reduce((b, c) => b + c.workspaces.filter(w => w.type === 'NOTEBOOK').length, 0), 0)
+
+  const avgScore = attempts.length > 0
+    ? Math.round(attempts.reduce((a, t) => a + t.percentage, 0) / attempts.length)
+    : 0
+
+  const bestScore = attempts.length > 0
+    ? Math.round(Math.max(...attempts.map(a => a.percentage)))
+    : 0
+
+  const totalTimeMin = Math.round(attempts.reduce((a, t) => a + t.timeTakenSeconds, 0) / 60)
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="animate-pulse text-slate-400">Loading your exam room...</div>
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <div className="animate-pulse text-slate-500">Loading your exam room...</div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-slate-950">
       {/* Header */}
-      <div className="bg-white border-b border-slate-200">
+      <div className="border-b border-slate-800 bg-slate-950/80 backdrop-blur-xl sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 flex items-center justify-center shadow-lg shadow-emerald-500/20">
                 <BookOpen className="w-5 h-5 text-white" />
               </div>
               <div>
-                <h1 className="text-xl font-bold text-slate-900">ExamRoom</h1>
-                <p className="text-sm text-slate-500">Welcome back, {currentUser?.name || 'Student'}</p>
+                <h1 className="text-xl font-bold text-white tracking-tight">ExamRoom</h1>
+                <p className="text-sm text-slate-500">Welcome, {currentUser?.name || 'Student'}</p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="hidden sm:flex items-center gap-4 text-sm text-slate-500">
-                <span className="flex items-center gap-1"><FolderOpen className="w-4 h-4" /> {subjects.length} Subjects</span>
-                <span className="flex items-center gap-1"><BookOpen className="w-4 h-4" /> {getTotalWorkspaces()} Workspaces</span>
-                <span className="flex items-center gap-1"><CheckCircle2 className="w-4 h-4" /> {getPracticeWorkspaces()} Practice</span>
-              </div>
-            </div>
+            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+              <DialogTrigger asChild>
+                <Button className="bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-500/20">
+                  <Plus className="w-4 h-4 mr-2" /> New Subject
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="bg-slate-900 border-slate-700">
+                <DialogHeader>
+                  <DialogTitle className="text-white">Create New Subject</DialogTitle>
+                  <DialogDescription className="text-slate-400">Add a new subject to your study bookshelf</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 pt-2">
+                  <div className="space-y-2">
+                    <Label className="text-slate-300">Subject Name</Label>
+                    <Input
+                      value={newSubject.name}
+                      onChange={(e) => setNewSubject(p => ({ ...p, name: e.target.value }))}
+                      placeholder="e.g., Management Accounting"
+                      className="bg-slate-800 border-slate-700 text-white"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-slate-300">Description</Label>
+                    <Input
+                      value={newSubject.description}
+                      onChange={(e) => setNewSubject(p => ({ ...p, description: e.target.value }))}
+                      placeholder="Brief description"
+                      className="bg-slate-800 border-slate-700 text-white"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-slate-300">Color</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {COLORS.map(c => (
+                        <button
+                          key={c.value}
+                          onClick={() => setNewSubject(p => ({ ...p, color: c.value }))}
+                          className={`w-8 h-8 rounded-lg transition-all ${
+                            newSubject.color === c.value ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-110' : 'hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: c.value }}
+                          title={c.name}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-slate-300">Icon</Label>
+                    <div className="flex gap-2">
+                      {ICONS.map(ic => {
+                        const Ic = iconMap[ic] || Briefcase
+                        return (
+                          <button
+                            key={ic}
+                            onClick={() => setNewSubject(p => ({ ...p, icon: ic }))}
+                            className={`w-10 h-10 rounded-lg flex items-center justify-center transition-all ${
+                              newSubject.icon === ic ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            <Ic className="w-5 h-5" />
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <Button onClick={handleCreateSubject} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white" disabled={!newSubject.name.trim()}>
+                    Create Subject
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
           </div>
         </div>
       </div>
 
-      {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-        <div className="mb-8">
-          <h2 className="text-2xl font-bold text-slate-900">Your Study Bookshelf</h2>
-          <p className="text-slate-500 mt-1">Organize your study material by subject, chapter, and workspace</p>
+        {/* Stats Bar */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
+          {[
+            { label: 'Subjects', value: subjects.length, icon: FolderOpen, color: 'text-blue-400', bg: 'bg-blue-400/10' },
+            { label: 'Practice Tests', value: getPracticeCount(), icon: Play, color: 'text-amber-400', bg: 'bg-amber-400/10' },
+            { label: 'Avg Score', value: attempts.length > 0 ? `${avgScore}%` : '—', icon: Target, color: 'text-emerald-400', bg: 'bg-emerald-400/10' },
+            { label: 'Practice Time', value: totalTimeMin > 0 ? `${totalTimeMin}m` : '—', icon: Clock, color: 'text-purple-400', bg: 'bg-purple-400/10' },
+          ].map((stat) => (
+            <div key={stat.label} className="bg-slate-900/50 border border-slate-800 rounded-xl p-4">
+              <div className="flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-lg ${stat.bg} flex items-center justify-center`}>
+                  <stat.icon className={`w-5 h-5 ${stat.color}`} />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-white">{stat.value}</p>
+                  <p className="text-xs text-slate-500">{stat.label}</p>
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
 
+        {/* Recent Performance */}
+        {attempts.length > 0 && (
+          <div className="mb-8">
+            <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-emerald-400" /> Recent Performance
+            </h2>
+            <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-5">
+              <div className="flex items-center gap-8 mb-4">
+                <div className="text-center">
+                  <p className="text-3xl font-bold text-emerald-400">{bestScore}%</p>
+                  <p className="text-xs text-slate-500">Best Score</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-3xl font-bold text-blue-400">{avgScore}%</p>
+                  <p className="text-xs text-slate-500">Average</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-3xl font-bold text-amber-400">{attempts.length}</p>
+                  <p className="text-xs text-slate-500">Attempts</p>
+                </div>
+              </div>
+              <div className="flex gap-1 items-end h-16">
+                {attempts.slice(-10).map((a, i) => (
+                  <div key={a.id} className="flex-1 flex flex-col items-center gap-1">
+                    <div
+                      className="w-full rounded-t transition-all"
+                      style={{
+                        height: `${Math.max(4, a.percentage * 0.6)}px`,
+                        backgroundColor: a.percentage >= 50 ? '#10b981' : '#ef4444',
+                        opacity: 0.5 + (i / 10) * 0.5,
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-between text-xs text-slate-600 mt-1">
+                <span>Oldest</span>
+                <span>Latest</span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Subject Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {subjects.map((subject) => {
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-white">Your Study Bookshelf</h2>
+          <p className="text-sm text-slate-500">{getNotebookCount()} notebooks, {getPracticeCount()} practice tests</p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {subjects.map((subject, idx) => {
             const IconComp = iconMap[subject.icon || 'Briefcase'] || Briefcase
-            const totalWorkspaces = subject.chapters.reduce((a, c) => a + c.workspaces.length, 0)
+            const totalWs = subject.chapters.reduce((a, c) => a + c.workspaces.length, 0)
             const practiceCount = subject.chapters.reduce((a, c) => a + c.workspaces.filter(w => w.type === 'PRACTICE').length, 0)
             const notebookCount = subject.chapters.reduce((a, c) => a + c.workspaces.filter(w => w.type === 'NOTEBOOK').length, 0)
+            const subjectAttempts = attempts.filter(a => a.workspace?.chapter?.subject?.name === subject.name)
+            const subjectAvg = subjectAttempts.length > 0
+              ? Math.round(subjectAttempts.reduce((a, t) => a + t.percentage, 0) / subjectAttempts.length)
+              : null
 
             return (
-              <Card
+              <motion.div
                 key={subject.id}
-                className="border-slate-200 hover:shadow-lg transition-all duration-200 cursor-pointer group overflow-hidden"
-                onClick={() => navigate({ type: 'subject', subjectId: subject.id })}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: idx * 0.05 }}
               >
-                <div className="h-1.5" style={{ backgroundColor: subject.color }} />
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="w-12 h-12 rounded-xl flex items-center justify-center"
-                        style={{ backgroundColor: `${subject.color}15`, color: subject.color }}
-                      >
-                        <IconComp className="w-6 h-6" />
+                <Card
+                  className="bg-slate-900/50 border-slate-800 hover:border-slate-700 transition-all duration-300 cursor-pointer group overflow-hidden hover:shadow-lg hover:shadow-black/20"
+                  onClick={() => navigate({ type: 'subject', subjectId: subject.id })}
+                >
+                  <div className="h-1" style={{ backgroundColor: subject.color }} />
+                  <CardHeader className="pb-3">
+                    <div className="flex items-start justify-between">
+                      <div className="flex items-center gap-3">
+                        <div
+                          className="w-12 h-12 rounded-xl flex items-center justify-center shadow-lg"
+                          style={{ backgroundColor: `${subject.color}20`, color: subject.color }}
+                        >
+                          <IconComp className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <CardTitle className="text-white text-base">{subject.name}</CardTitle>
+                          <CardDescription className="text-slate-500 text-xs mt-0.5">{subject.description}</CardDescription>
+                        </div>
                       </div>
-                      <div>
-                        <CardTitle className="text-lg">{subject.name}</CardTitle>
-                        <CardDescription className="mt-0.5">{subject.description}</CardDescription>
-                      </div>
+                      <ChevronRight className="w-5 h-5 text-slate-700 group-hover:text-slate-500 transition-colors mt-1" />
                     </div>
-                    <ArrowRight className="w-5 h-5 text-slate-300 group-hover:text-slate-500 transition-colors mt-1" />
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex items-center gap-4 text-sm">
-                    <span className="text-slate-500">{subject.chapters.length} chapters</span>
-                    <Badge variant="secondary" className="text-xs">
-                      <Clock className="w-3 h-3 mr-1" /> {practiceCount} Practice
-                    </Badge>
-                    <Badge variant="secondary" className="text-xs">
-                      <BookOpen className="w-3 h-3 mr-1" /> {notebookCount} Notebook
-                    </Badge>
-                  </div>
-                </CardContent>
-              </Card>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="flex items-center gap-3 text-xs">
+                      <span className="text-slate-500">{subject.chapters.length} chapters</span>
+                      <Badge variant="secondary" className="bg-amber-500/10 text-amber-400 border-0 text-[10px]">
+                        <Play className="w-3 h-3 mr-0.5" /> {practiceCount}
+                      </Badge>
+                      <Badge variant="secondary" className="bg-blue-500/10 text-blue-400 border-0 text-[10px]">
+                        <PenTool className="w-3 h-3 mr-0.5" /> {notebookCount}
+                      </Badge>
+                      {subjectAvg !== null && (
+                        <Badge variant="secondary" className={`border-0 text-[10px] ${subjectAvg >= 50 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
+                          <Trophy className="w-3 h-3 mr-0.5" /> {subjectAvg}%
+                        </Badge>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              </motion.div>
             )
           })}
+
+          {/* Add Subject Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: subjects.length * 0.05 }}
+          >
+            <Card
+              className="bg-slate-900/30 border-slate-800 border-dashed hover:border-slate-600 transition-all duration-300 cursor-pointer group h-full min-h-[140px]"
+              onClick={() => setCreateOpen(true)}
+            >
+              <CardContent className="flex flex-col items-center justify-center h-full py-8">
+                <div className="w-12 h-12 rounded-xl bg-slate-800 flex items-center justify-center mb-3 group-hover:bg-emerald-500/20 transition-colors">
+                  <Plus className="w-6 h-6 text-slate-500 group-hover:text-emerald-400 transition-colors" />
+                </div>
+                <p className="text-sm text-slate-500 group-hover:text-slate-300 transition-colors">Add New Subject</p>
+              </CardContent>
+            </Card>
+          </motion.div>
         </div>
       </div>
     </div>

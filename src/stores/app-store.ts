@@ -1,15 +1,29 @@
+'use client'
+
 import { create } from 'zustand'
 
-// View types for navigation
-export type AppView = 
+export type AppView =
   | { type: 'login' }
   | { type: 'dashboard' }
   | { type: 'subject'; subjectId: string }
-  | { type: 'chapter'; subjectId: string; chapterId: string }
   | { type: 'workspace'; subjectId: string; chapterId: string; workspaceId: string }
+  | { type: 'history'; workspaceId: string }
 
-// Tool panel state
 export type ActiveTool = 'none' | 'calculator' | 'scratchpad' | 'spreadsheet' | 'wordprocessor'
+
+interface ExamAttemptSummary {
+  id: string
+  workspaceId: string
+  score: number
+  totalPoints: number
+  percentage: number
+  correctCount: number
+  wrongCount: number
+  skippedCount: number
+  timeTakenSeconds: number
+  completedAt: string
+  workspace?: { name: string; chapter?: { name: string; subject?: { name: string; color: string } } }
+}
 
 interface AppState {
   // Auth
@@ -32,15 +46,21 @@ interface AppState {
   isTimerRunning: boolean
   currentQuestionIndex: number
   flaggedQuestions: Set<string>
+  questionTimeMs: Record<string, number>
   setPracticeTimer: (seconds: number | null) => void
   setIsTimerRunning: (running: boolean) => void
   setCurrentQuestionIndex: (index: number) => void
   toggleFlagQuestion: (questionId: string) => void
+  setQuestionTime: (questionId: string, ms: number) => void
   resetPracticeState: () => void
 
   // Scratchpad
   scratchpadContent: string
   setScratchpadContent: (content: string) => void
+
+  // Exam history
+  examAttempts: ExamAttemptSummary[]
+  setExamAttempts: (attempts: ExamAttemptSummary[]) => void
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -80,6 +100,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isTimerRunning: false,
   currentQuestionIndex: 0,
   flaggedQuestions: new Set<string>(),
+  questionTimeMs: {},
   setPracticeTimer: (seconds) => set({ practiceTimer: seconds }),
   setIsTimerRunning: (running) => set({ isTimerRunning: running }),
   setCurrentQuestionIndex: (index) => set({ currentQuestionIndex: index }),
@@ -93,15 +114,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ flaggedQuestions: newSet })
   },
+  setQuestionTime: (questionId, ms) => {
+    const { questionTimeMs } = get()
+    set({ questionTimeMs: { ...questionTimeMs, [questionId]: ms } })
+  },
   resetPracticeState: () =>
     set({
       practiceTimer: null,
       isTimerRunning: false,
       currentQuestionIndex: 0,
       flaggedQuestions: new Set<string>(),
+      questionTimeMs: {},
     }),
 
   // Scratchpad
   scratchpadContent: '',
   setScratchpadContent: (content) => set({ scratchpadContent: content }),
+
+  // Exam history
+  examAttempts: [],
+  setExamAttempts: (attempts) => set({ examAttempts: attempts }),
 }))
