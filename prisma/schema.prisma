@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String    @id @default(cuid())
+  email     String    @unique
+  name      String
+  avatar    String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  subjects  Subject[]
+}
+
+model Subject {
+  id          String    @id @default(cuid())
+  userId      String
+  name        String
+  description String?
+  color       String    @default("#6366f1")
+  icon        String?
+  order       Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chapters    Chapter[]
+
+  @@map("subjects")
+}
+
+model Chapter {
+  id          String    @id @default(cuid())
+  subjectId   String
+  name        String
+  description String?
+  order       Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  subject     Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  workspaces  Workspace[]
+
+  @@map("chapters")
+}
+
+model Workspace {
+  id          String    @id @default(cuid())
+  chapterId   String
+  name        String
+  type        String    @default("PRACTICE") // PRACTICE or NOTEBOOK
+  description String?
+  order       Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  chapter     Chapter   @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  questions   Question[]
+  workspaceState WorkspaceState?
+
+  @@map("workspaces")
+}
+
+model Question {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  section      String    @default("A") // A, B, C
+  type         String    @default("MCQ") // MCQ or CASE
+  text         String
+  caseContent  String?   // For case study text (inline)
+  correctAnswer String?  // The correct option id for MCQ
+  explanation  String?
+  order        Int       @default(0)
+  points       Int       @default(1)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  options      QuestionOption[]
+  answers      Answer[]
+
+  @@map("questions")
+}
+
+model QuestionOption {
+  id         String   @id @default(cuid())
+  questionId String
+  text       String
+  label      String   @default("A") // A, B, C, D
+  isCorrect  Boolean  @default(false)
+  order      Int      @default(0)
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  answers    Answer[]
+
+  @@map("question_options")
+}
+
+model Answer {
+  id             String          @id @default(cuid())
+  questionId     String
+  selectedOptionId String?
+  isFlagged      Boolean         @default(false)
+  isSkipped      Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  question       Question        @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedOption QuestionOption? @relation(fields: [selectedOptionId], references: [id], onDelete: SetNull)
+
+  @@map("answers")
+}
+
+model WorkspaceState {
+  id               String    @id @default(cuid())
+  workspaceId      String    @unique
+  scratchpadContent String?  @default("")
+  spreadsheetData   String?  @default("{}") // JSON
+  wordDocContent    String?  @default("")    // HTML content
+  timerSeconds     Int?      // remaining seconds for practice mode
+  isTimerRunning    Boolean  @default(false)
+  currentQuestionIndex Int?  @default(0)
+  practiceCompleted Boolean @default(false)
+  lastAccessedAt    DateTime @default(now())
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("workspace_states")
+}
