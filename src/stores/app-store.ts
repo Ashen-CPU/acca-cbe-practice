@@ -87,6 +87,14 @@ interface AppState {
   scratchpadContent: string
   setScratchpadContent: (content: string) => void
 
+  // Spreadsheet
+  spreadsheetData: Record<string, string>
+  setSpreadsheetData: (data: Record<string, string>) => void
+
+  // Word Processor
+  wordDocContent: string
+  setWordDocContent: (content: string) => void
+
   // Exam history
   examAttempts: ExamAttemptSummary[]
   setExamAttempts: (attempts: ExamAttemptSummary[]) => void
@@ -256,6 +264,14 @@ export const useAppStore = create<AppState>()(
       scratchpadContent: '',
       setScratchpadContent: (content) => set({ scratchpadContent: content }),
 
+      // Spreadsheet
+      spreadsheetData: {},
+      setSpreadsheetData: (data) => set({ spreadsheetData: data }),
+
+      // Word Processor
+      wordDocContent: '',
+      setWordDocContent: (content) => set({ wordDocContent: content }),
+
       // Exam history
       examAttempts: [],
       setExamAttempts: (attempts) => set({ examAttempts: attempts }),
@@ -383,6 +399,8 @@ export const useAppStore = create<AppState>()(
         studyDays: state.studyDays,
         recentTags: state.recentTags,
         scratchpadContent: state.scratchpadContent,
+        spreadsheetData: state.spreadsheetData,
+        wordDocContent: state.wordDocContent,
         highlights: state.highlights,
       }),
     }

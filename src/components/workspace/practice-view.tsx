@@ -7,13 +7,16 @@ import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { CalculatorTool } from '@/components/tools/calculator'
 import { ScratchpadTool } from '@/components/tools/scratchpad'
+import { SpreadsheetTool } from '@/components/tools/spreadsheet'
+import { WordProcessorTool } from '@/components/tools/word-processor'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import {
   ArrowLeft, Clock, Flag, CheckCircle2, XCircle, MinusCircle,
   Calculator, ChevronLeft, ChevronRight, Play, AlertTriangle,
   Eye, RotateCcw, PenTool, Trophy, Target, Grid3X3,
-  Highlighter, Strikethrough, X, Zap, Hash, Eraser
+  Highlighter, Strikethrough, X, Zap, Hash, Eraser,
+  Table2, Type
 } from 'lucide-react'
 
 interface Option { id: string; text: string; label: string; isCorrect: boolean; order: number }
@@ -39,7 +42,8 @@ const HIGHLIGHT_COLORS: { mode: AnnotationMode; color: HighlightColor; label: st
 
 export function PracticeView({ workspaceId }: { workspaceId: string }) {
   const {
-    goBack, toggleTool, activeTool, scratchpadContent, setScratchpadContent, currentUser,
+    goBack, toggleTool, activeTool, scratchpadContent, setScratchpadContent,
+    spreadsheetData, setSpreadsheetData, wordDocContent, setWordDocContent, currentUser,
     annotationMode, setAnnotationMode, navigatorOpen, setNavigatorOpen,
     addXP, updateStreak, addBadge, badges, setShowConfetti, showConfetti, xp,
     recordStudyDay, addRecentTag
@@ -73,6 +77,27 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
           setIsRunning(data.workspaceState.isTimerRunning)
           if (data.workspaceState.practiceCompleted) setPhase('results')
           else if (data.workspaceState.isTimerRunning) setPhase('exam')
+
+          // Hydrate tool state from API into Zustand (only if store is empty)
+          const store = useAppStore.getState()
+          if (!store.scratchpadContent && data.workspaceState.scratchpadContent) {
+            setScratchpadContent(data.workspaceState.scratchpadContent)
+          }
+          if (Object.keys(store.spreadsheetData).length === 0 && data.workspaceState.spreadsheetData) {
+            try {
+              const parsed = JSON.parse(data.workspaceState.spreadsheetData || '{}')
+              if (parsed.cells && typeof parsed.cells === 'object') {
+                setSpreadsheetData(parsed.cells)
+              } else if (typeof parsed === 'object' && !parsed.rows) {
+                setSpreadsheetData(parsed)
+              } else if (parsed.rows && parsed.cells) {
+                setSpreadsheetData(parsed.cells)
+              }
+            } catch { /* keep default */ }
+          }
+          if (!store.wordDocContent && data.workspaceState.wordDocContent) {
+            setWordDocContent(data.workspaceState.wordDocContent)
+          }
         }
         const ansMap: Record<string, string> = {}
         const flagSet = new Set<string>()
@@ -135,10 +160,12 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
           workspaceId, timerSeconds: timer, isTimerRunning: isRunning,
           currentQuestionIndex: currentQ, practiceCompleted: phase === 'results',
           scratchpadContent,
+          spreadsheetData: { rows: 50, cols: 12, cells: spreadsheetData },
+          wordDocContent,
         }),
       })
     } catch (error) { console.error('Save state error:', error) }
-  }, [workspaceId, timer, isRunning, currentQ, phase, scratchpadContent])
+  }, [workspaceId, timer, isRunning, currentQ, phase, scratchpadContent, spreadsheetData, wordDocContent])
 
   useEffect(() => { const interval = setInterval(saveState, 10000); return () => clearInterval(interval) }, [saveState])
 
@@ -763,6 +790,18 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
               className={activeTool === 'scratchpad' ? 'bg-emerald-600 text-white h-8' : 'text-slate-400 hover:text-white h-8'}>
               <PenTool className="w-4 h-4" />
             </Button>
+            <Button variant={activeTool === 'spreadsheet' ? 'default' : 'ghost'} size="sm"
+              onClick={() => toggleTool('spreadsheet')}
+              className={activeTool === 'spreadsheet' ? 'bg-emerald-600 text-white h-8' : 'text-slate-400 hover:text-white h-8'}
+              title="Spreadsheet">
+              <Table2 className="w-4 h-4" />
+            </Button>
+            <Button variant={activeTool === 'wordprocessor' ? 'default' : 'ghost'} size="sm"
+              onClick={() => toggleTool('wordprocessor')}
+              className={activeTool === 'wordprocessor' ? 'bg-emerald-600 text-white h-8' : 'text-slate-400 hover:text-white h-8'}
+              title="Word Processor">
+              <Type className="w-4 h-4" />
+            </Button>
             <Separator orientation="vertical" className="h-6 mx-1 bg-slate-700" />
             <Button variant="ghost" size="sm" onClick={() => setNavigatorOpen(true)} className="text-slate-400 hover:text-white h-8">
               <Grid3X3 className="w-4 h-4" />
@@ -991,6 +1030,50 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Floating Spreadsheet Panel */}
+      <AnimatePresence>
+        {activeTool === 'spreadsheet' && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed top-14 right-4 bottom-16 z-50 w-[520px] floating-panel bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden flex flex-col"
+          >
+            <div className="flex items-center justify-between px-3 py-2 bg-slate-800/80 border-b border-slate-700">
+              <span className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
+                <Table2 className="w-3.5 h-3.5 text-emerald-400" /> Spreadsheet
+              </span>
+              <button onClick={() => toggleTool('spreadsheet')} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <SpreadsheetTool data={spreadsheetData} onChange={setSpreadsheetData} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating Word Processor Panel */}
+      <AnimatePresence>
+        {activeTool === 'wordprocessor' && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed top-14 right-4 bottom-16 z-50 w-[520px] floating-panel bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden flex flex-col"
+          >
+            <div className="flex items-center justify-between px-3 py-2 bg-slate-800/80 border-b border-slate-700">
+              <span className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
+                <Type className="w-3.5 h-3.5 text-emerald-400" /> Word Processor
+              </span>
+              <button onClick={() => toggleTool('wordprocessor')} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <WordProcessorTool content={wordDocContent} onChange={setWordDocContent} />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -1179,4 +1262,5 @@ function QuestionDisplay({
       </div>
     </div>
   )
+}
 }

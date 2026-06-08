@@ -1,8 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
-import { useAppStore } from '@/stores/app-store'
-import { Card, CardContent } from '@/components/ui/card'
+import { useAppStore, type ActiveTool } from '@/stores/app-store'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -18,37 +17,69 @@ interface WorkspaceData {
   chapter: { name: string; subject: { name: string; color: string } }
 }
 
+const TAB_TO_TOOL: Record<string, ActiveTool> = {
+  spreadsheet: 'spreadsheet',
+  wordprocessor: 'wordprocessor',
+  scratchpad: 'scratchpad',
+  calculator: 'calculator',
+}
+
+const TOOL_TO_TAB: Record<string, string> = {
+  spreadsheet: 'spreadsheet',
+  wordprocessor: 'wordprocessor',
+  scratchpad: 'scratchpad',
+  calculator: 'calculator',
+}
+
 export function NotebookView({ workspaceId }: { workspaceId: string }) {
-  const { goBack } = useAppStore()
+  const {
+    goBack,
+    scratchpadContent, setScratchpadContent,
+    spreadsheetData, setSpreadsheetData,
+    wordDocContent, setWordDocContent,
+    activeTool, setActiveTool,
+  } = useAppStore()
+
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null)
   const [loading, setLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState('spreadsheet')
-  const [scratchpadContent, setScratchpadContent] = useState('')
-  const [spreadsheetData, setSpreadsheetData] = useState<Record<string, string>>({})
-  const [wordDocContent, setWordDocContent] = useState('')
+  const [initialized, setInitialized] = useState(false)
 
+  // Sync activeTab from Zustand activeTool
+  const activeTab = TOOL_TO_TAB[activeTool] || 'spreadsheet'
+
+  const setActiveTab = (tab: string) => {
+    setActiveTool(TAB_TO_TOOL[tab] || 'none')
+  }
+
+  // Load persisted state from API on mount (only once)
   useEffect(() => {
     const fetchWorkspace = async () => {
       try {
         const res = await fetch(`/api/workspace?workspaceId=${workspaceId}`)
         const data = await res.json()
         setWorkspace(data)
-        if (data.workspaceState) {
-          setScratchpadContent(data.workspaceState.scratchpadContent || '')
-          try {
-            const parsed = JSON.parse(data.workspaceState.spreadsheetData || '{}')
-            // Handle both { cells: {...} } and direct {...} formats
-            if (parsed.cells && typeof parsed.cells === 'object') {
-              setSpreadsheetData(parsed.cells)
-            } else if (typeof parsed === 'object' && !parsed.rows) {
-              setSpreadsheetData(parsed)
-            } else if (parsed.rows && parsed.cells) {
-              setSpreadsheetData(parsed.cells)
-            } else {
-              setSpreadsheetData({})
-            }
-          } catch { setSpreadsheetData({}) }
-          setWordDocContent(data.workspaceState.wordDocContent || '')
+        if (data.workspaceState && !initialized) {
+          // Only hydrate Zustand from API if store is empty (first load)
+          const store = useAppStore.getState()
+          if (!store.scratchpadContent && data.workspaceState.scratchpadContent) {
+            setScratchpadContent(data.workspaceState.scratchpadContent)
+          }
+          if (Object.keys(store.spreadsheetData).length === 0 && data.workspaceState.spreadsheetData) {
+            try {
+              const parsed = JSON.parse(data.workspaceState.spreadsheetData || '{}')
+              if (parsed.cells && typeof parsed.cells === 'object') {
+                setSpreadsheetData(parsed.cells)
+              } else if (typeof parsed === 'object' && !parsed.rows) {
+                setSpreadsheetData(parsed)
+              } else if (parsed.rows && parsed.cells) {
+                setSpreadsheetData(parsed.cells)
+              }
+            } catch { /* keep default */ }
+          }
+          if (!store.wordDocContent && data.workspaceState.wordDocContent) {
+            setWordDocContent(data.workspaceState.wordDocContent)
+          }
+          setInitialized(true)
         }
       } catch (error) { console.error('Failed to load workspace:', error) }
       finally { setLoading(false) }
@@ -56,11 +87,17 @@ export function NotebookView({ workspaceId }: { workspaceId: string }) {
     fetchWorkspace()
   }, [workspaceId])
 
+  // Auto-save to API periodically using shared Zustand state
   const saveState = useCallback(async () => {
     try {
       await fetch('/api/workspace-state', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspaceId, scratchpadContent, spreadsheetData: { rows: 30, cols: 10, cells: spreadsheetData }, wordDocContent }),
+        body: JSON.stringify({
+          workspaceId,
+          scratchpadContent,
+          spreadsheetData: { rows: 50, cols: 12, cells: spreadsheetData },
+          wordDocContent,
+        }),
       })
     } catch (error) { console.error('Save state error:', error) }
   }, [workspaceId, scratchpadContent, spreadsheetData, wordDocContent])
