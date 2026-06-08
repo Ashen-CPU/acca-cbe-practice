@@ -133,9 +133,11 @@ function evaluateSimpleExpr(expr: string, data: Record<string, string>, visited:
   // Handle percentage: number% → (number/100)
   jsExpr = jsExpr.replace(/([\d.]+)%/g, '($1/100)')
 
-  // Safety check: only allow safe characters
-  if (!/^[\d+\-*/().%\s]<d*>$/.test(jsExpr.replace(/\*\*/g, '^'))) {
-    // More permissive for computed values
+  // Safety check: only allow safe characters (digits, operators, parens, dots, percent, spaces, and ** for power)
+  const sanitized = jsExpr.replace(/\*\*/g, '^')
+  if (!/^[\d+\-*/^().%\s]+$/.test(sanitized)) {
+    // Allow computed values that may include negative signs from cell resolution
+    if (!/^[\d+\-*/^().%e\s]+$/.test(sanitized)) return '#ERROR'
   }
 
   try {
