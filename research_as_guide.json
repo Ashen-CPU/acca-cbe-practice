@@ -1,0 +1,36 @@
+{
+  "code": 200,
+  "data": {
+    "description": "",
+    "html": "",
+    "metadata": {
+      "CreationDate": "D:20200130115905Z",
+      "Creator": "Adobe InDesign 15.0 (Macintosh)",
+      "EncryptFilterName": null,
+      "IsAcroFormPresent": false,
+      "IsCollectionPresent": false,
+      "IsLinearized": true,
+      "IsSignaturesPresent": false,
+      "IsXFAPresent": false,
+      "Language": "en-GB",
+      "ModDate": "D:20201113100831Z",
+      "PDFFormatVersion": "1.4",
+      "Producer": "Adobe PDF Library 15.0",
+      "Trapped": {
+        "name": "False"
+      }
+    },
+    "publishedTime": "Fri, 13 Nov 2020 10:21:32 GMT",
+    "title": "Guide-to-AS-session-CBEs-Jan-20.pdf",
+    "url": "https://www.accaglobal.com/content/dam/ACCA_Global/Students/resourceFinder/Guide-to-AS-session-CBEs-Jan-20.pdf",
+    "usage": {
+      "tokens": 0
+    }
+  },
+  "meta": {
+    "usage": {
+      "tokens": 0
+    }
+  },
+  "status": 20000
+}
