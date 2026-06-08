@@ -150,14 +150,14 @@ function extractAnswerKeys(text: string): Record<number, string> {
   if (answerKeySection) {
     const keyText = answerKeySection[1]
     // Pattern: "1-B", "1. B", "1) B", "Q1: B"
-    // Also handles: "3-33.3" (numeric answers), "5-asset" (text answers)
-    const keyLinePattern = /(?:Q|Question|#)?\s*(\d+)\s*[.\)\-:]\s*([A-Ea-e]|[\d.]+|\w+[\w\s]*?)(?:\s*[,\n]|$)/g
+    // Also handles: "3-33.3" (numeric), "5-asset" (text), "7-A,C" (multi-response)
+    const keyLinePattern = /(?:Q|Question|#)?\s*(\d+)\s*[.\)\-:]\s*([A-Ea-e](?:\s*[,\-]\s*[A-Ea-e])*|[\d.,]+|\w+[\w\s]*?)(?:\s*[,\n]|$)/g
     let km: RegExpExecArray | null
     while ((km = keyLinePattern.exec(keyText)) !== null) {
       const num = parseInt(km[1])
       let val = km[2].trim()
-      // Normalize letter answers to uppercase
-      if (val.match(/^[A-Ea-e]$/)) val = val.toUpperCase()
+      // Normalize letter answers to uppercase (handles both "B" and "A,C")
+      if (val.match(/^[A-Ea-e](\s*[,\-]\s*[A-Ea-e])*$/)) val = val.toUpperCase().replace(/\s/g, '')
       keyMap[num] = val
     }
   }
