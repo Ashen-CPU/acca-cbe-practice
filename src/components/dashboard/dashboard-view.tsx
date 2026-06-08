@@ -9,7 +9,7 @@ import { Progress } from '@/components/ui/progress'
 import {
   Briefcase, Receipt, BarChart3, ShieldCheck, BookOpen, Clock,
   CheckCircle2, ArrowRight, FolderOpen, Plus, TrendingUp, Target,
-  Trophy, Flame, ChevronRight, PenTool, Play
+  Trophy, Flame, ChevronRight, PenTool, Play, Zap, Star, Hash
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -47,7 +47,7 @@ const COLORS = [
 const ICONS = ['Briefcase', 'Receipt', 'BarChart3', 'ShieldCheck']
 
 export function DashboardView() {
-  const { currentUser, navigate, setExamAttempts } = useAppStore()
+  const { currentUser, navigate, setExamAttempts, xp, level, streak, longestStreak, badges, recentTags } = useAppStore()
   const [subjects, setSubjects] = useState<Subject[]>([])
   const [attempts, setAttempts] = useState<ExamAttemptSummary[]>([])
   const [loading, setLoading] = useState(true)
@@ -216,7 +216,7 @@ export function DashboardView() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
         {/* Stats Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
           {[
             { label: 'Subjects', value: subjects.length, icon: FolderOpen, color: 'text-blue-400', bg: 'bg-blue-400/10' },
             { label: 'Practice Tests', value: getPracticeCount(), icon: Play, color: 'text-amber-400', bg: 'bg-amber-400/10' },
@@ -236,6 +236,81 @@ export function DashboardView() {
             </div>
           ))}
         </div>
+
+        {/* XP / Level / Streak Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          {/* Level Card */}
+          <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-4">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-xl bg-emerald-500/10 flex items-center justify-center">
+                <Star className="w-6 h-6 text-emerald-400" />
+              </div>
+              <div className="flex-1">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium text-white">Level {level}</p>
+                  <p className="text-xs text-slate-500">{xp} XP</p>
+                </div>
+                <p className="text-xs text-emerald-400 font-medium mb-1.5">
+                  {level <= 4 ? 'Trainee' : level <= 9 ? 'Associate' : level <= 14 ? 'Qualified' : 'Fellow'}
+                </p>
+                <div className="w-full bg-slate-800 rounded-full h-1.5">
+                  <div className="bg-emerald-500 h-1.5 rounded-full transition-all" style={{ width: `${Math.min(100, ((xp % 300) / 300) * 100)}%` }} />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Streak Card */}
+          <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-4">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-xl bg-amber-500/10 flex items-center justify-center">
+                <Flame className={`w-6 h-6 text-amber-400 ${streak > 0 ? 'flame-icon' : ''}`} />
+              </div>
+              <div>
+                <p className="text-3xl font-bold text-white">{streak}</p>
+                <p className="text-xs text-slate-500">Day streak {streak >= 7 ? '🔥' : ''}</p>
+                <p className="text-[10px] text-slate-600">Best: {longestStreak} days</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Badges Card */}
+          <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-4">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-xl bg-purple-500/10 flex items-center justify-center">
+                <Trophy className="w-6 h-6 text-purple-400" />
+              </div>
+              <div>
+                <p className="text-3xl font-bold text-white">{badges.length}</p>
+                <p className="text-xs text-slate-500">Badges earned</p>
+                {badges.length > 0 && (
+                  <div className="flex gap-1 mt-1">
+                    {badges.slice(0, 3).map(b => (
+                      <span key={b.type} className="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-500/10 text-purple-400">{b.name}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Hashtags */}
+        {recentTags.length > 0 && (
+          <div className="mb-6">
+            <h2 className="text-sm font-medium text-slate-400 mb-2 flex items-center gap-1.5">
+              <Hash className="w-4 h-4" /> Recent Tags
+            </h2>
+            <div className="flex flex-wrap gap-1.5">
+              {recentTags.map(tag => (
+                <button key={tag} onClick={() => navigate({ type: 'hashtag', tagName: tag })}
+                  className="hashtag hashtag-blue text-xs">
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Recent Performance */}
         {attempts.length > 0 && (

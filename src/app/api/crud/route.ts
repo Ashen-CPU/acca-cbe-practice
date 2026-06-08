@@ -74,6 +74,43 @@ export async function POST(request: Request) {
         return NextResponse.json(workspace, { status: 201 })
       }
 
+      case 'createQuestion': {
+        const { workspaceId, section, type, text, caseContent, correctAnswer, explanation, points, order, options } = data
+        if (!workspaceId || !text) {
+          return NextResponse.json(
+            { error: 'workspaceId and text are required' },
+            { status: 400 }
+          )
+        }
+        const question = await db.question.create({
+          data: {
+            workspaceId,
+            section: section || 'A',
+            type: type || 'MCQ',
+            text,
+            ...(caseContent !== undefined && { caseContent }),
+            ...(correctAnswer !== undefined && { correctAnswer }),
+            ...(explanation !== undefined && { explanation }),
+            points: points || 2,
+            order: order || 0,
+          },
+        })
+        if (options && Array.isArray(options) && options.length > 0) {
+          await db.questionOption.createMany({
+            data: options.map((opt: { text: string; label: string; isCorrect: boolean; order: number }) => ({
+              questionId: question.id,
+              text: opt.text,
+              label: opt.label,
+              isCorrect: opt.isCorrect || false,
+              order: opt.order || 0,
+            })),
+          })
+        }
+        // Create initial answer record
+        await db.answer.create({ data: { questionId: question.id } })
+        return NextResponse.json(question, { status: 201 })
+      }
+
       default:
         return NextResponse.json(
           { error: `Unknown create action: ${action}` },

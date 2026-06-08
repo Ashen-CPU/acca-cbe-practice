@@ -18,10 +18,6 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
   const [angleMode, setAngleMode] = useState<'DEG' | 'RAD'>('DEG')
   const [hasError, setHasError] = useState(false)
 
-  const toRad = (deg: number) => deg * (Math.PI / 180)
-  const toDeg = (rad: number) => rad * (180 / Math.PI)
-  const angleConvert = (val: number) => angleMode === 'DEG' ? toRad(val) : val
-
   const handleNumber = useCallback((num: string) => {
     if (hasError) { setHasError(false); setDisplay(num); setExpression(num); return }
     if (resetDisplay) { setDisplay(num); setExpression(num); setResetDisplay(false) }
@@ -145,19 +141,19 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
     handleOperation('^')
   }, [hasError, handleOperation])
 
-  const handleTrig = useCallback((fn: 'sin' | 'cos' | 'tan') => {
+  const handleTrig = (fn: 'sin' | 'cos' | 'tan') => {
     if (hasError) return
-    const val = angleConvert(parseFloat(display))
+    const rad = angleMode === 'DEG' ? parseFloat(display) * (Math.PI / 180) : parseFloat(display)
     let result: number
     switch (fn) {
-      case 'sin': result = Math.sin(val); break
-      case 'cos': result = Math.cos(val); break
-      case 'tan': result = Math.tan(val); break
+      case 'sin': result = Math.sin(rad); break
+      case 'cos': result = Math.cos(rad); break
+      case 'tan': result = Math.tan(rad); break
     }
     if (!isFinite(result)) { setDisplay('Error'); setHasError(true); return }
     setDisplay(String(parseFloat(result.toPrecision(12))))
     setResetDisplay(true)
-  }, [display, hasError, angleMode])
+  }
 
   const handleLog = useCallback(() => {
     if (hasError) return

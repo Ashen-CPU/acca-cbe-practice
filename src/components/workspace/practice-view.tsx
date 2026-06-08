@@ -1,19 +1,20 @@
 'use client'
 
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { useAppStore } from '@/stores/app-store'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useAppStore, type AnnotationMode, type HighlightColor } from '@/stores/app-store'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
-import {
-  ArrowLeft, Clock, Flag, CheckCircle2, XCircle, MinusCircle,
-  Calculator, ChevronLeft, ChevronRight, Play, AlertTriangle,
-  BookOpen, Eye, RotateCcw, PenTool, Trophy, Target
-} from 'lucide-react'
 import { CalculatorTool } from '@/components/tools/calculator'
 import { ScratchpadTool } from '@/components/tools/scratchpad'
 import { motion, AnimatePresence } from 'framer-motion'
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
+import {
+  ArrowLeft, Clock, Flag, CheckCircle2, XCircle, MinusCircle,
+  Calculator, ChevronLeft, ChevronRight, Play, AlertTriangle,
+  Eye, RotateCcw, PenTool, Trophy, Target, Grid3X3,
+  Highlighter, Strikethrough, X, Zap, Hash
+} from 'lucide-react'
 
 interface Option { id: string; text: string; label: string; isCorrect: boolean; order: number }
 interface Answer { id: string; questionId: string; selectedOptionId: string | null; isFlagged: boolean; isSkipped: boolean }
@@ -30,8 +31,20 @@ interface WorkspaceData {
 
 type Phase = 'prestart' | 'exam' | 'review' | 'results'
 
+const HIGHLIGHT_COLORS: { mode: AnnotationMode; color: HighlightColor; label: string; className: string; icon: string }[] = [
+  { mode: 'highlight-yellow', color: 'yellow', label: 'Yellow', className: 'bg-yellow-400/40', icon: '🟡' },
+  { mode: 'highlight-rose', color: 'rose', label: 'Rose', className: 'bg-rose-400/40', icon: '🔴' },
+  { mode: 'highlight-sky', color: 'sky', label: 'Sky', className: 'bg-sky-400/40', icon: '🔵' },
+]
+
 export function PracticeView({ workspaceId }: { workspaceId: string }) {
-  const { goBack, toggleTool, activeTool, scratchpadContent, setScratchpadContent, currentUser } = useAppStore()
+  const {
+    goBack, toggleTool, activeTool, scratchpadContent, setScratchpadContent, currentUser,
+    annotationMode, setAnnotationMode, navigatorOpen, setNavigatorOpen,
+    addXP, updateStreak, addBadge, badges, setShowConfetti, showConfetti, xp,
+    recordStudyDay, addRecentTag
+  } = useAppStore()
+
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null)
   const [loading, setLoading] = useState(true)
   const [phase, setPhase] = useState<Phase>('prestart')
@@ -42,8 +55,12 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
   const [isRunning, setIsRunning] = useState(false)
   const [questionStartTime, setQuestionStartTime] = useState<number>(Date.now())
   const [questionTimes, setQuestionTimes] = useState<Record<string, number>>({})
+  const [showSolution, setShowSolution] = useState<Record<string, boolean>>({})
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const [alertShown15, setAlertShown15] = useState(false)
+  const [alertShown5, setAlertShown5] = useState(false)
 
+  // Fetch workspace
   useEffect(() => {
     const fetchWorkspace = async () => {
       try {
@@ -65,11 +82,8 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
         })
         setAnswers(ansMap)
         setFlagged(flagSet)
-      } catch (error) {
-        console.error('Failed to load workspace:', error)
-      } finally {
-        setLoading(false)
-      }
+      } catch (error) { console.error('Failed to load workspace:', error) }
+      finally { setLoading(false) }
     }
     fetchWorkspace()
   }, [workspaceId])
@@ -87,10 +101,22 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
     return () => { if (timerRef.current) clearInterval(timerRef.current) }
   }, [isRunning, phase])
 
-  // Track time per question
+  // Auto-submit on timer expiry
   useEffect(() => {
-    setQuestionStartTime(Date.now())
-  }, [currentQ])
+    if (timer === 0 && phase === 'exam') {
+      handleSubmitForReview()
+    }
+  }, [timer, phase])
+
+  // Timer alerts
+  useEffect(() => {
+    if (phase !== 'exam' || !isRunning) return
+    if (timer === 900 && !alertShown15) { setAlertShown15(true) }
+    if (timer === 300 && !alertShown5) { setAlertShown5(true) }
+  }, [timer, phase, isRunning, alertShown15, alertShown5])
+
+  // Track time per question
+  useEffect(() => { setQuestionStartTime(Date.now()) }, [currentQ])
 
   const recordQuestionTime = useCallback(() => {
     const elapsed = Date.now() - questionStartTime
@@ -114,18 +140,11 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
     } catch (error) { console.error('Save state error:', error) }
   }, [workspaceId, timer, isRunning, currentQ, phase, scratchpadContent])
 
-  useEffect(() => {
-    const interval = setInterval(saveState, 10000)
-    return () => clearInterval(interval)
-  }, [saveState])
+  useEffect(() => { const interval = setInterval(saveState, 10000); return () => clearInterval(interval) }, [saveState])
 
   const saveAnswer = async (questionId: string, selectedOptionId: string) => {
     try {
-      await fetch('/api/answer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questionId, selectedOptionId }),
-      })
+      await fetch('/api/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ questionId, selectedOptionId }) })
     } catch (error) { console.error('Save answer error:', error) }
   }
 
@@ -136,30 +155,16 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
 
   const handleToggleFlag = async (questionId: string) => {
     const newFlagged = !flagged.has(questionId)
-    setFlagged((prev) => {
-      const s = new Set(prev)
-      if (s.has(questionId)) s.delete(questionId); else s.add(questionId)
-      return s
-    })
+    setFlagged((prev) => { const s = new Set(prev); if (s.has(questionId)) s.delete(questionId); else s.add(questionId); return s })
     try {
-      await fetch('/api/answer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questionId, isFlagged: newFlagged }),
-      })
+      await fetch('/api/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ questionId, isFlagged: newFlagged }) })
     } catch (error) { console.error('Flag save error:', error) }
   }
 
-  const handleStartExam = () => {
-    setIsRunning(true)
-    setPhase('exam')
-    setQuestionStartTime(Date.now())
-  }
+  const handleStartExam = () => { setIsRunning(true); setPhase('exam'); setQuestionStartTime(Date.now()) }
 
   const handleSubmitForReview = () => {
-    recordQuestionTime()
-    setIsRunning(false)
-    setPhase('review')
+    recordQuestionTime(); setIsRunning(false); setPhase('review')
   }
 
   const handleConfirmSubmit = async () => {
@@ -179,27 +184,31 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
     const timeUsed = (workspace?.timeLimit || 2700) - timer
     const percentage = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0
 
-    // Record attempt
+    // XP & engagement
+    const xpEarned = correct * 10 + (percentage >= 50 ? 50 : 0) + (percentage >= 80 ? 50 : 0)
+    addXP(xpEarned)
+    updateStreak()
+    recordStudyDay(new Date().toISOString().split('T')[0], questions.length, timeUsed, xpEarned)
+
+    // Check badges
+    if (!badges.find(b => b.type === 'FIRST_EXAM')) addBadge({ type: 'FIRST_EXAM', name: 'First Exam', earnedAt: new Date().toISOString() })
+    if (percentage === 100 && !badges.find(b => b.type === 'PERFECT_SCORE')) addBadge({ type: 'PERFECT_SCORE', name: 'Perfect Score', earnedAt: new Date().toISOString() })
+    if (timeUsed < (workspace?.timeLimit || 2700) / 2 && !badges.find(b => b.type === 'SPEED_DEMON')) addBadge({ type: 'SPEED_DEMON', name: 'Speed Demon', earnedAt: new Date().toISOString() })
+    const hour = new Date().getHours()
+    if ((hour >= 22 || hour < 5) && !badges.find(b => b.type === 'NIGHT_OWL')) addBadge({ type: 'NIGHT_OWL', name: 'Night Owl', earnedAt: new Date().toISOString() })
+
+    // Confetti on pass
+    if (percentage >= 50) setShowConfetti(true)
+
     try {
       await fetch('/api/exam-attempt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          workspaceId,
-          userId: currentUser?.id,
-          score: earnedPoints,
-          totalPoints,
-          percentage,
-          correctCount: correct,
-          wrongCount: wrong,
-          skippedCount: skipped,
-          timeTakenSeconds: timeUsed,
+          workspaceId, userId: currentUser?.id, score: earnedPoints, totalPoints, percentage,
+          correctCount: correct, wrongCount: wrong, skippedCount: skipped, timeTakenSeconds: timeUsed,
           answers: questions.map(q => ({
-            questionId: q.id,
-            selectedOptionId: answers[q.id] || null,
-            isFlagged: flagged.has(q.id),
-            isSkipped: !answers[q.id],
-            timeSpentMs: questionTimes[q.id] || 0,
+            questionId: q.id, selectedOptionId: answers[q.id] || null,
+            isFlagged: flagged.has(q.id), isSkipped: !answers[q.id], timeSpentMs: questionTimes[q.id] || 0,
           })),
         }),
       })
@@ -207,43 +216,30 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
   }
 
   const handleRetake = async () => {
-    setPhase('prestart')
-    setAnswers({})
-    setFlagged(new Set())
-    setCurrentQ(0)
-    setQuestionTimes({})
-    if (workspace) {
-      setTimer(workspace.timeLimit || 2700)
-    }
+    setPhase('prestart'); setAnswers({}); setFlagged(new Set()); setCurrentQ(0)
+    setQuestionTimes({}); setShowSolution({}); setAlertShown15(false); setAlertShown5(false)
+    if (workspace) setTimer(workspace.timeLimit || 2700)
     setIsRunning(false)
-    // Reload workspace to get fresh state
     try {
       const res = await fetch(`/api/workspace?workspaceId=${workspaceId}`)
-      const data = await res.json()
-      setWorkspace(data)
+      const data = await res.json(); setWorkspace(data)
     } catch (error) { console.error('Retake reload error:', error) }
   }
 
-  const navigateQuestion = (idx: number) => {
-    recordQuestionTime()
-    setCurrentQ(idx)
-  }
+  const navigateQuestion = (idx: number) => { recordQuestionTime(); setCurrentQ(idx) }
 
   const formatTime = (seconds: number) => {
-    const m = Math.floor(seconds / 60)
-    const s = seconds % 60
+    const m = Math.floor(seconds / 60); const s = seconds % 60
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
   }
 
   const formatTimeLong = (seconds: number) => {
-    const m = Math.floor(seconds / 60)
-    const s = seconds % 60
-    if (m > 0) return `${m}m ${s}s`
-    return `${s}s`
+    const m = Math.floor(seconds / 60); const s = seconds % 60
+    if (m > 0) return `${m}m ${s}s`; return `${s}s`
   }
 
   if (loading || !workspace) {
-    return <div className="min-h-screen bg-slate-950 flex items-center justify-center"><div className="animate-pulse text-slate-500">Loading exam...</div></div>
+    return <div className="min-h-screen bg-[#0a0f1a] flex items-center justify-center"><div className="animate-pulse text-slate-500">Loading exam...</div></div>
   }
 
   const questions = workspace.questions || []
@@ -267,21 +263,37 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
     return { correct, wrong, skipped, totalPoints, earnedPoints, percentage: totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0 }
   }
 
+  const getQuestionStatus = (qId: string): 'answered' | 'flagged' | 'unanswered' | 'current' => {
+    if (currentQuestion?.id === qId) return 'current'
+    if (flagged.has(qId)) return 'flagged'
+    if (answers[qId]) return 'answered'
+    return 'unanswered'
+  }
+
+  const statusColors: Record<string, string> = {
+    current: 'bg-emerald-600 text-white ring-2 ring-emerald-400 ring-offset-1 ring-offset-[#0a0f1a]',
+    answered: 'bg-emerald-500/20 text-emerald-400',
+    flagged: 'bg-amber-500/20 text-amber-400',
+    unanswered: 'bg-slate-800 text-slate-500',
+  }
+
   // ─── PRE-START ────────────────────────────────
   if (phase === 'prestart') {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#0a0f1a] flex items-center justify-center p-4">
         <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="max-w-lg w-full">
-          <Card className="bg-slate-900/50 border-slate-800 shadow-2xl">
-            <CardHeader className="text-center pb-2">
-              <div className="w-16 h-16 rounded-2xl bg-amber-500/10 flex items-center justify-center mx-auto mb-3">
-                <Play className="w-8 h-8 text-amber-400" />
+          <div className="bg-slate-900/50 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+            <div className="h-1.5 bg-gradient-to-r from-emerald-500 to-emerald-600" />
+            <div className="p-6">
+              <div className="text-center mb-5">
+                <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 flex items-center justify-center mx-auto mb-3">
+                  <Play className="w-8 h-8 text-emerald-400" />
+                </div>
+                <h2 className="text-2xl font-bold text-white">{workspace.name}</h2>
+                <p className="text-slate-500 text-sm">{workspace.chapter?.subject?.name} — {workspace.chapter?.name}</p>
               </div>
-              <CardTitle className="text-2xl text-white">{workspace.name}</CardTitle>
-              <p className="text-slate-500">{workspace.chapter?.subject?.name} — {workspace.chapter?.name}</p>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="bg-slate-800/50 rounded-xl p-4 space-y-3">
+
+              <div className="bg-slate-800/50 rounded-xl p-4 space-y-3 mb-5">
                 {[
                   ['Total Questions', questions.length],
                   ['Section A (Standalone)', `${sectionA.length} questions`],
@@ -295,20 +307,22 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
                   </div>
                 ))}
               </div>
-              <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-3 flex items-start gap-2">
+
+              <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-3 flex items-start gap-2 mb-5">
                 <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
                 <div className="text-sm text-amber-200/80">
-                  <strong>Exam simulation:</strong> Once started, a countdown timer will run. Flag questions for review. You can review all answers before submitting.
+                  <strong>Exam simulation:</strong> Once started, a countdown timer will run. Flag questions for review. You can review all answers before final submission.
                 </div>
               </div>
+
               <div className="flex gap-3">
                 <Button variant="outline" onClick={goBack} className="flex-1 border-slate-700 text-slate-300 hover:bg-slate-800">Go Back</Button>
                 <Button onClick={handleStartExam} className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-500/20">
                   <Play className="w-4 h-4 mr-2" /> Start Exam
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         </motion.div>
       </div>
     )
@@ -316,19 +330,18 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
 
   // ─── REVIEW BEFORE SUBMIT ─────────────────────
   if (phase === 'review') {
-    const { correct, wrong, skipped, totalPoints, earnedPoints, percentage } = calculateScore()
+    const { correct, wrong, skipped } = calculateScore()
     const unanswered = questions.filter(q => !answers[q.id])
     const flaggedQs = questions.filter(q => flagged.has(q.id))
 
     return (
-      <div className="min-h-screen bg-slate-950">
-        <div className="border-b border-slate-800 bg-slate-950/80 backdrop-blur-xl sticky top-0 z-30">
-          <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Button variant="ghost" size="sm" onClick={() => { setPhase('exam'); setIsRunning(true); }} className="text-slate-400 hover:text-white">
-                <ArrowLeft className="w-4 h-4 mr-1" /> Back to Exam
-              </Button>
-            </div>
+      <div className="min-h-screen bg-[#0a0f1a]">
+        {/* Top Bar */}
+        <div className="bg-slate-900/80 border-b border-slate-800 sticky top-0 z-30 backdrop-blur-xl">
+          <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
+            <Button variant="ghost" size="sm" onClick={() => { setPhase('exam'); setIsRunning(true) }} className="text-slate-400 hover:text-white">
+              <ArrowLeft className="w-4 h-4 mr-1" /> Back to Exam
+            </Button>
             <h2 className="text-lg font-semibold text-white flex items-center gap-2"><Eye className="w-5 h-5 text-blue-400" /> Review Answers</h2>
             <Button onClick={handleConfirmSubmit} className="bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-500/20">
               <CheckCircle2 className="w-4 h-4 mr-2" /> Submit Exam
@@ -336,16 +349,39 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
           </div>
         </div>
 
-        <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+        <div className="max-w-5xl mx-auto px-4 py-6">
+          {/* Answer Strip */}
+          <div className="mb-6">
+            <div className="flex flex-wrap gap-2">
+              {questions.map((q, idx) => {
+                const selected = answers[q.id]
+                const isFlagged = flagged.has(q.id)
+                return (
+                  <button key={q.id} onClick={() => { navigateQuestion(idx); setPhase('exam'); setIsRunning(true) }}
+                    className={`w-10 h-10 rounded-lg text-sm font-medium transition-all relative ${statusColors[getQuestionStatus(q.id)]}`}>
+                    {idx + 1}
+                    {isFlagged && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-amber-400 rounded-full border border-slate-900" />}
+                    {!selected && !isFlagged && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-slate-600 rounded-full border border-slate-900" />}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="flex gap-4 mt-3 text-xs text-slate-500">
+              <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-emerald-500/20" /> Answered ({correct})</span>
+              <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-amber-500/20" /> Flagged ({flaggedQs.length})</span>
+              <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-slate-800" /> Unanswered ({unanswered.length})</span>
+            </div>
+          </div>
+
           {/* Warnings */}
           {(unanswered.length > 0 || flaggedQs.length > 0) && (
-            <div className="space-y-3">
+            <div className="space-y-3 mb-6">
               {unanswered.length > 0 && (
                 <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4 flex items-start gap-3">
                   <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
                   <div>
                     <p className="text-amber-200 font-medium">{unanswered.length} unanswered question{unanswered.length > 1 ? 's' : ''}</p>
-                    <p className="text-amber-200/60 text-sm mt-0.5">Questions: {unanswered.map((q, i) => `${questions.indexOf(q) + 1}`).join(', ')}</p>
+                    <p className="text-amber-200/60 text-sm mt-0.5">Questions: {unanswered.map((q) => `${questions.indexOf(q) + 1}`).join(', ')}</p>
                   </div>
                 </div>
               )}
@@ -361,57 +397,8 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
             </div>
           )}
 
-          {/* Preview Grid */}
-          <div className="bg-slate-900/50 border border-slate-800 rounded-xl overflow-hidden">
-            <div className="p-4 border-b border-slate-800">
-              <h3 className="font-medium text-white">All Questions</h3>
-              <p className="text-xs text-slate-500 mt-0.5">Click any question to jump back to it</p>
-            </div>
-            <div className="p-4 space-y-2">
-              {questions.map((q, idx) => {
-                const selected = answers[q.id]
-                const isFlagged = flagged.has(q.id)
-                const isUnanswered = !selected
-                const correctOpt = q.options.find(o => o.isCorrect)
-                const isCorrect = selected && correctOpt && selected === correctOpt.id
-
-                return (
-                  <button
-                    key={q.id}
-                    onClick={() => { navigateQuestion(idx); setPhase('exam'); setIsRunning(true); }}
-                    className="w-full text-left p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 transition-colors flex items-center gap-3"
-                  >
-                    <span className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-medium flex-shrink-0 ${
-                      isUnanswered ? 'bg-slate-700 text-slate-400' :
-                      isCorrect ? 'bg-emerald-500/20 text-emerald-400' :
-                      'bg-red-500/20 text-red-400'
-                    }`}>
-                      {idx + 1}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm text-white truncate">{q.text}</p>
-                      <div className="flex gap-2 mt-1">
-                        <Badge variant="secondary" className="bg-slate-700/50 text-slate-400 border-0 text-[10px]">
-                          Section {q.section}
-                        </Badge>
-                        {isUnanswered && <Badge variant="secondary" className="bg-amber-500/10 text-amber-400 border-0 text-[10px]">Unanswered</Badge>}
-                        {isFlagged && <Badge variant="secondary" className="bg-blue-500/10 text-blue-400 border-0 text-[10px]">Flagged</Badge>}
-                        {selected && !isUnanswered && (
-                          <Badge variant="secondary" className={`border-0 text-[10px] ${isCorrect ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
-                            {isCorrect ? 'Correct' : 'Incorrect'}
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-600 flex-shrink-0" />
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Summary */}
-          <div className="grid grid-cols-3 gap-4">
+          {/* Summary Stats */}
+          <div className="grid grid-cols-3 gap-4 mb-6">
             <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-4 text-center">
               <CheckCircle2 className="w-5 h-5 text-emerald-400 mx-auto mb-1" />
               <p className="text-2xl font-bold text-emerald-400">{correct}</p>
@@ -429,8 +416,35 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
             </div>
           </div>
 
-          <div className="flex gap-3">
-            <Button variant="outline" onClick={() => { setPhase('exam'); setIsRunning(true); }} className="flex-1 border-slate-700 text-slate-300 hover:bg-slate-800">
+          {/* Question List */}
+          <div className="space-y-2">
+            {questions.map((q, idx) => {
+              const selected = answers[q.id]
+              const correctOpt = q.options.find(o => o.isCorrect)
+              const isCorrect = selected && correctOpt && selected === correctOpt.id
+              const isUnanswered = !selected
+              return (
+                <button key={q.id} onClick={() => { navigateQuestion(idx); setPhase('exam'); setIsRunning(true) }}
+                  className="w-full text-left p-3 rounded-xl bg-slate-900/50 hover:bg-slate-800/50 border border-slate-800 transition-all flex items-center gap-3">
+                  <span className={`w-9 h-9 rounded-lg flex items-center justify-center text-sm font-medium flex-shrink-0 ${
+                    isUnanswered ? 'bg-slate-700 text-slate-400' : isCorrect ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'
+                  }`}>{idx + 1}</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm text-slate-200 truncate">{q.text}</p>
+                    <div className="flex gap-2 mt-1">
+                      <Badge variant="secondary" className="bg-slate-700/50 text-slate-400 border-0 text-[10px]">Section {q.section}</Badge>
+                      {isUnanswered && <Badge variant="secondary" className="bg-amber-500/10 text-amber-400 border-0 text-[10px]">Unanswered</Badge>}
+                      {flagged.has(q.id) && <Badge variant="secondary" className="bg-blue-500/10 text-blue-400 border-0 text-[10px]">Flagged</Badge>}
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="flex gap-3 mt-6">
+            <Button variant="outline" onClick={() => { setPhase('exam'); setIsRunning(true) }} className="flex-1 border-slate-700 text-slate-300 hover:bg-slate-800">
               <ArrowLeft className="w-4 h-4 mr-2" /> Back to Exam
             </Button>
             <Button onClick={handleConfirmSubmit} className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-500/20">
@@ -448,9 +462,32 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
     const timeUsed = (workspace?.timeLimit || 2700) - timer
 
     return (
-      <div className="min-h-screen bg-slate-950">
-        <div className="border-b border-slate-800 bg-slate-950/80 backdrop-blur-xl sticky top-0 z-30">
-          <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div className="min-h-screen bg-[#0a0f1a]">
+        {/* Confetti */}
+        <AnimatePresence>
+          {showConfetti && (
+            <div className="fixed inset-0 pointer-events-none z-[100]">
+              {Array.from({ length: 50 }).map((_, i) => (
+                <div key={i} className="confetti-piece" style={{
+                  left: `${Math.random() * 100}%`,
+                  animationDelay: `${Math.random() * 2}s`,
+                  animationDuration: `${2 + Math.random() * 2}s`,
+                  backgroundColor: ['#10b981', '#f59e0b', '#3b82f6', '#ef4444', '#8b5cf6', '#ec4899'][Math.floor(Math.random() * 6)],
+                  borderRadius: Math.random() > 0.5 ? '50%' : '2px',
+                  width: `${6 + Math.random() * 8}px`,
+                  height: `${6 + Math.random() * 8}px`,
+                }} />
+              ))}
+              <button onClick={() => setShowConfetti(false)} className="fixed top-4 right-4 z-[101] pointer-events-auto text-white/50 hover:text-white text-sm">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* Top Bar */}
+        <div className="bg-slate-900/80 border-b border-slate-800 sticky top-0 z-30 backdrop-blur-xl">
+          <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
             <Button variant="ghost" size="sm" onClick={goBack} className="text-slate-400 hover:text-white">
               <ArrowLeft className="w-4 h-4 mr-1" /> Exit
             </Button>
@@ -461,16 +498,14 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
           </div>
         </div>
 
-        <div className="max-w-4xl mx-auto px-4 py-8">
+        <div className="max-w-5xl mx-auto px-4 py-8">
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-            <Card className="bg-slate-900/50 border-slate-800 mb-6">
-              <CardHeader className="text-center pb-2">
-                <CardTitle className="text-2xl text-white">{workspace.name}</CardTitle>
-                <p className="text-slate-500">{workspace.chapter?.subject?.name}</p>
-              </CardHeader>
-              <CardContent>
-                <div className="flex justify-center mb-6">
-                  <div className={`w-36 h-36 rounded-full flex items-center justify-center ${
+            {/* Score Card */}
+            <div className="bg-slate-900/50 border border-slate-800 rounded-2xl mb-6 overflow-hidden">
+              <div className="h-1.5" style={{ background: percentage >= 50 ? 'linear-gradient(90deg, #10b981, #059669)' : 'linear-gradient(90deg, #ef4444, #dc2626)' }} />
+              <div className="p-6">
+                <div className="flex flex-col sm:flex-row items-center gap-6">
+                  <div className={`score-circle w-32 h-32 rounded-full flex items-center justify-center ${
                     percentage >= 50 ? 'bg-gradient-to-br from-emerald-500/20 to-emerald-500/5' : 'bg-gradient-to-br from-red-500/20 to-red-500/5'
                   }`}>
                     <div className="text-center">
@@ -478,59 +513,78 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
                       <div className="text-xs text-slate-500">{earnedPoints}/{totalPoints} marks</div>
                     </div>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-4 gap-3 mb-6">
-                  {[
-                    { icon: CheckCircle2, value: correct, label: 'Correct', color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
-                    { icon: XCircle, value: wrong, label: 'Wrong', color: 'text-red-400', bg: 'bg-red-500/10' },
-                    { icon: MinusCircle, value: skipped, label: 'Skipped', color: 'text-slate-400', bg: 'bg-slate-800' },
-                    { icon: Clock, value: formatTimeLong(timeUsed), label: 'Time', color: 'text-blue-400', bg: 'bg-blue-500/10' },
-                  ].map(s => (
-                    <div key={s.label} className={`text-center p-3 ${s.bg} rounded-xl`}>
-                      <s.icon className={`w-5 h-5 ${s.color} mx-auto mb-1`} />
-                      <div className={`text-xl font-bold ${s.color}`}>{s.value}</div>
-                      <div className="text-xs text-slate-500">{s.label}</div>
-                    </div>
-                  ))}
+                  <div className="flex-1 grid grid-cols-4 gap-3 w-full">
+                    {[
+                      { icon: CheckCircle2, value: correct, label: 'Correct', color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
+                      { icon: XCircle, value: wrong, label: 'Wrong', color: 'text-red-400', bg: 'bg-red-500/10' },
+                      { icon: MinusCircle, value: skipped, label: 'Skipped', color: 'text-slate-400', bg: 'bg-slate-800' },
+                      { icon: Clock, value: formatTimeLong(timeUsed), label: 'Time', color: 'text-blue-400', bg: 'bg-blue-500/10' },
+                    ].map(s => (
+                      <div key={s.label} className={`text-center p-3 ${s.bg} rounded-xl`}>
+                        <s.icon className={`w-5 h-5 ${s.color} mx-auto mb-1`} />
+                        <div className={`text-xl font-bold ${s.color}`}>{s.value}</div>
+                        <div className="text-xs text-slate-500">{s.label}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 {percentage >= 50 ? (
-                  <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-4 text-center">
+                  <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-4 text-center mt-5">
                     <Trophy className="w-8 h-8 text-emerald-400 mx-auto mb-2" />
                     <p className="text-emerald-200 font-medium">Well done!</p>
                     <p className="text-sm text-emerald-200/60">You scored above the pass mark. Keep it up!</p>
+                    <p className="text-xs text-emerald-200/40 mt-1">+{correct * 10 + (percentage >= 50 ? 50 : 0) + (percentage >= 80 ? 50 : 0)} XP earned</p>
                   </div>
                 ) : (
-                  <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4 text-center">
+                  <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4 text-center mt-5">
                     <Target className="w-8 h-8 text-amber-400 mx-auto mb-2" />
                     <p className="text-amber-200 font-medium">Keep practicing</p>
                     <p className="text-sm text-amber-200/60">Review the explanations below and try again.</p>
                   </div>
                 )}
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           </motion.div>
 
+          {/* Answer Strip */}
+          <div className="mb-6">
+            <h3 className="text-sm font-medium text-slate-400 mb-2">Answer Summary</h3>
+            <div className="flex flex-wrap gap-1.5">
+              {questions.map((q, idx) => {
+                const selected = answers[q.id]
+                const correctOpt = q.options.find(o => o.isCorrect)
+                const isCorrect = selected && correctOpt && selected === correctOpt.id
+                const isSkipped = !selected
+                return (
+                  <button key={q.id} onClick={() => { setCurrentQ(idx); document.getElementById(`q-${idx}`)?.scrollIntoView({ behavior: 'smooth' }) }}
+                    className={`answer-strip-circle w-9 h-9 rounded-lg text-xs font-medium flex items-center justify-center ${
+                      isSkipped ? 'bg-slate-800 text-slate-500' : isCorrect ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'
+                    }`}>{idx + 1}</button>
+                )
+              })}
+            </div>
+          </div>
+
           {/* Question Review */}
-          <div className="space-y-4">
+          <div className="space-y-3">
             <h3 className="font-semibold text-white text-lg">Question Review</h3>
             {questions.map((q, idx) => {
               const selected = answers[q.id]
               const correctOpt = q.options.find(o => o.isCorrect)
               const isCorrect = selected && correctOpt && selected === correctOpt.id
               const isSkipped = !selected
+              const solutionOpen = showSolution[q.id]
 
               return (
-                <motion.div key={q.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: idx * 0.03 }}>
-                  <Card className={`bg-slate-900/50 border-l-4 ${
+                <motion.div key={q.id} id={`q-${idx}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: idx * 0.02 }}>
+                  <div className={`bg-slate-900/50 border-l-4 ${
                     isSkipped ? 'border-l-slate-600' : isCorrect ? 'border-l-emerald-500' : 'border-l-red-500'
-                  } border-slate-800`}>
-                    <CardContent className="p-4">
+                  } border border-slate-800 rounded-xl overflow-hidden`}>
+                    <div className="p-4">
                       <div className="flex items-start gap-3">
-                        <div className={`mt-0.5 flex-shrink-0 ${
-                          isSkipped ? 'text-slate-500' : isCorrect ? 'text-emerald-400' : 'text-red-400'
-                        }`}>
+                        <div className={`mt-0.5 flex-shrink-0 ${isSkipped ? 'text-slate-500' : isCorrect ? 'text-emerald-400' : 'text-red-400'}`}>
                           {isSkipped ? <MinusCircle className="w-5 h-5" /> : isCorrect ? <CheckCircle2 className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}
                         </div>
                         <div className="flex-1 min-w-0">
@@ -547,7 +601,7 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
                               const isSelected = selected === opt.id
                               const isCorrectOption = opt.isCorrect
                               return (
-                                <div key={opt.id} className={`text-xs px-2 py-1 rounded ${
+                                <div key={opt.id} className={`text-xs px-3 py-1.5 rounded-lg ${
                                   isCorrectOption ? 'bg-emerald-500/10 text-emerald-300' :
                                   isSelected ? 'bg-red-500/10 text-red-300' :
                                   'text-slate-500'
@@ -560,15 +614,25 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
                             })}
                           </div>
 
+                          {/* Solution toggle */}
                           {q.explanation && (
-                            <p className="text-xs text-slate-400 mt-2 bg-slate-800/50 p-2 rounded-lg">
-                              <strong className="text-slate-300">Explanation:</strong> {q.explanation}
-                            </p>
+                            <div className="mt-2">
+                              <button onClick={() => setShowSolution(prev => ({ ...prev, [q.id]: !prev[q.id] }))}
+                                className="text-xs text-blue-400 hover:text-blue-300 transition-colors">
+                                {solutionOpen ? 'Hide' : 'Show'} Solution
+                              </button>
+                              {solutionOpen && (
+                                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}
+                                  className="mt-2 text-xs text-slate-400 bg-slate-800/50 p-3 rounded-lg">
+                                  {q.explanation}
+                                </motion.div>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
                 </motion.div>
               )
             })}
@@ -585,219 +649,354 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
     )
   }
 
-  // ─── EXAM IN PROGRESS ─────────────────────────
+  // ─── EXAM IN PROGRESS (ACCA CBE Three-Zone Layout) ───
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col">
-      {/* Top Bar */}
-      <div className="bg-slate-900/80 backdrop-blur-xl border-b border-slate-800 flex-shrink-0">
-        <div className="px-4 py-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Button variant="ghost" size="sm" onClick={goBack} className="text-slate-500 hover:text-white h-8 w-8 p-0">
-                <ArrowLeft className="w-4 h-4" />
-              </Button>
-              <div>
-                <h1 className="text-sm font-semibold text-white">{workspace.name}</h1>
-                <p className="text-xs text-slate-500">{workspace.chapter?.subject?.name}</p>
-              </div>
-            </div>
-
-            <div className={`flex items-center gap-2 px-4 py-1.5 rounded-xl ${
-              timer < 300 ? 'bg-red-500/10 border border-red-500/30' : 'bg-slate-800'
-            }`}>
-              <Clock className={`w-4 h-4 ${timer < 300 ? 'text-red-400' : 'text-slate-400'}`} />
-              <span className={`font-mono text-lg font-bold ${timer < 300 ? 'text-red-400' : 'text-white'}`}>{formatTime(timer)}</span>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <Button variant={activeTool === 'calculator' ? 'default' : 'ghost'} size="sm"
-                onClick={() => toggleTool('calculator')}
-                className={activeTool === 'calculator' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'}
-              >
-                <Calculator className="w-4 h-4" />
-              </Button>
-              <Button variant={activeTool === 'scratchpad' ? 'default' : 'ghost'} size="sm"
-                onClick={() => toggleTool('scratchpad')}
-                className={activeTool === 'scratchpad' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'}
-              >
-                <PenTool className="w-4 h-4" />
-              </Button>
-              <Button size="sm" onClick={handleSubmitForReview} className="ml-2 bg-blue-600 hover:bg-blue-500 text-white">
-                <Eye className="w-4 h-4 mr-1" /> Review
-              </Button>
+    <div className="h-screen bg-[#0a0f1a] flex flex-col overflow-hidden">
+      {/* ═══ TOP BAR (Zone 1) ═══ */}
+      <div className="bg-slate-900 border-b border-slate-800 flex-shrink-0 z-30">
+        <div className="px-3 py-2 flex items-center justify-between gap-2">
+          {/* Left: Title */}
+          <div className="flex items-center gap-2 min-w-0">
+            <Button variant="ghost" size="sm" onClick={goBack} className="text-slate-500 hover:text-white h-8 w-8 p-0 flex-shrink-0">
+              <ArrowLeft className="w-4 h-4" />
+            </Button>
+            <div className="min-w-0">
+              <h1 className="text-sm font-semibold text-white truncate">{workspace.name}</h1>
+              <p className="text-[10px] text-slate-500 truncate">{workspace.chapter?.subject?.name}</p>
             </div>
           </div>
+
+          {/* Center: Timer */}
+          <div className={`flex items-center gap-2 px-4 py-1.5 rounded-xl ${
+            timer <= 300 ? 'timer-warning-5 border border-red-500/30' :
+            timer <= 900 ? 'timer-warning-15 border border-amber-500/30' :
+            'bg-slate-800 border border-slate-700'
+          }`}>
+            <Clock className={`w-4 h-4 ${timer <= 300 ? 'text-red-400' : timer <= 900 ? 'text-amber-400' : 'text-slate-400'}`} />
+            <span className={`font-mono text-lg font-bold tabular-nums ${
+              timer <= 300 ? 'text-red-400' : timer <= 900 ? 'text-amber-400' : 'text-white'
+            }`}>{formatTime(timer)}</span>
+            {timer <= 900 && timer > 300 && <span className="text-[10px] text-amber-400 font-medium">15 min</span>}
+            {timer <= 300 && <span className="text-[10px] text-red-400 font-medium">FINAL</span>}
+          </div>
+
+          {/* Right: Tools */}
+          <div className="flex items-center gap-1">
+            <Button variant={activeTool === 'calculator' ? 'default' : 'ghost'} size="sm"
+              onClick={() => toggleTool('calculator')}
+              className={activeTool === 'calculator' ? 'bg-emerald-600 text-white h-8' : 'text-slate-400 hover:text-white h-8'}>
+              <Calculator className="w-4 h-4" />
+            </Button>
+            <Button variant={activeTool === 'scratchpad' ? 'default' : 'ghost'} size="sm"
+              onClick={() => toggleTool('scratchpad')}
+              className={activeTool === 'scratchpad' ? 'bg-emerald-600 text-white h-8' : 'text-slate-400 hover:text-white h-8'}>
+              <PenTool className="w-4 h-4" />
+            </Button>
+            <Separator orientation="vertical" className="h-6 mx-1 bg-slate-700" />
+            <Button variant="ghost" size="sm" onClick={() => setNavigatorOpen(true)} className="text-slate-400 hover:text-white h-8">
+              <Grid3X3 className="w-4 h-4" />
+            </Button>
+            <Button size="sm" onClick={handleSubmitForReview} className="bg-blue-600 hover:bg-blue-500 text-white h-8">
+              <Eye className="w-3.5 h-3.5 mr-1" /> Review
+            </Button>
+          </div>
         </div>
+
+        {/* Annotation Mode Bar */}
+        {annotationMode !== 'none' && (
+          <div className="annotation-mode-bar flex items-center gap-1 px-3 py-1.5 border-t border-slate-800 bg-slate-800/50">
+            <span className="text-[10px] text-slate-500 mr-1">MODE:</span>
+            {HIGHLIGHT_COLORS.map(hc => (
+              <button key={hc.mode} onClick={() => setAnnotationMode(annotationMode === hc.mode ? 'none' : hc.mode)}
+                className={`px-2 py-0.5 rounded text-[10px] font-medium transition-all ${
+                  annotationMode === hc.mode ? `${hc.className} ring-1 ring-white/30` : 'text-slate-500 hover:text-slate-300'
+                }`}>
+                {hc.icon} {hc.label}
+              </button>
+            ))}
+            <button onClick={() => setAnnotationMode(annotationMode === 'strikethrough' ? 'none' : 'strikethrough')}
+              className={`px-2 py-0.5 rounded text-[10px] font-medium transition-all ${
+                annotationMode === 'strikethrough' ? 'bg-red-500/20 text-red-400 ring-1 ring-red-400/30' : 'text-slate-500 hover:text-slate-300'
+              }`}>
+              <Strikethrough className="w-3 h-3 inline mr-0.5" /> Strike
+            </button>
+            <button onClick={() => setAnnotationMode('none')} className="ml-auto text-slate-500 hover:text-white">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden">
-        <div className="flex-1 flex flex-col">
-          {isSectionB && currentQuestion?.caseContent ? (
-            <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-              <div className="lg:w-1/2 border-b lg:border-b-0 lg:border-r border-slate-800 overflow-y-auto bg-slate-900/30">
-                <div className="p-4 sm:p-6">
-                  <Badge className="bg-blue-500/10 text-blue-400 border-blue-500/20 mb-3">Case Study — Section {currentQuestion.section}</Badge>
-                  <div className="text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{currentQuestion.caseContent}</div>
-                </div>
+      {/* ═══ MAIN CONTENT (Zone 2) ═══ */}
+      <div className="flex-1 overflow-hidden flex">
+        {isSectionB && currentQuestion?.caseContent ? (
+          /* Split-Screen for Case Study */
+          <PanelGroup direction="horizontal" className="flex-1">
+            <Panel defaultSize={45} minSize={25}>
+              <div className="h-full overflow-y-auto bg-slate-900/30 p-4 sm:p-6">
+                <Badge className="bg-blue-500/10 text-blue-400 border-blue-500/20 mb-3">Case Study — Section {currentQuestion.section}</Badge>
+                <div className="text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{currentQuestion.caseContent}</div>
               </div>
-              <div className="lg:w-1/2 overflow-y-auto">
-                <div className="p-4 sm:p-6">
-                  <div className="mb-4">
-                    <Badge variant="secondary" className="bg-slate-800 text-slate-400 mb-2">Q{currentQ + 1} of {questions.length}</Badge>
-                    <h2 className="text-lg font-medium text-white">{currentQuestion.text}</h2>
-                  </div>
-                  <div className="space-y-3">
-                    {currentQuestion.options.map(opt => (
-                      <button key={opt.id} onClick={() => handleSelectOption(currentQuestion.id, opt.id)}
-                        className={`w-full text-left p-3 rounded-xl border transition-all duration-200 ${
-                          answers[currentQuestion.id] === opt.id
-                            ? 'border-emerald-500 bg-emerald-500/10 text-white'
-                            : 'border-slate-700 hover:border-slate-600 hover:bg-slate-800/50 text-slate-300'
-                        }`}>
-                        <div className="flex items-center gap-3">
-                          <span className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-medium transition-all ${
-                            answers[currentQuestion.id] === opt.id ? 'bg-emerald-500 text-white' : 'bg-slate-800 text-slate-400'
-                          }`}>{opt.label}</span>
-                          <span className="text-sm">{opt.text}</span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            </Panel>
+            <PanelResizeHandle />
+            <Panel defaultSize={55} minSize={30}>
+              <div className="h-full overflow-y-auto p-4 sm:p-6">
+                <QuestionDisplay question={currentQuestion} questionIndex={currentQ} totalQuestions={questions.length}
+                  answers={answers} onSelectOption={handleSelectOption} annotationMode={annotationMode} />
               </div>
+            </Panel>
+          </PanelGroup>
+        ) : (
+          /* Single Panel for Section A */
+          <div className="flex-1 overflow-y-auto">
+            <div className="max-w-3xl mx-auto p-4 sm:p-6">
+              <QuestionDisplay question={currentQuestion} questionIndex={currentQ} totalQuestions={questions.length}
+                answers={answers} onSelectOption={handleSelectOption} annotationMode={annotationMode} />
             </div>
-          ) : (
-            <div className="flex-1 overflow-y-auto">
-              <div className="max-w-3xl mx-auto p-4 sm:p-6">
-                <div className="mb-6">
-                  <Badge variant="secondary" className="bg-slate-800 text-slate-400 mb-2">Section A — Q{currentQ + 1} of {questions.length}</Badge>
-                  <h2 className="text-lg font-medium text-white">{currentQuestion?.text}</h2>
-                </div>
-                <div className="space-y-3">
-                  {currentQuestion?.options.map(opt => (
-                    <button key={opt.id} onClick={() => handleSelectOption(currentQuestion.id, opt.id)}
-                      className={`w-full text-left p-4 rounded-xl border transition-all duration-200 ${
-                        answers[currentQuestion.id] === opt.id
-                          ? 'border-emerald-500 bg-emerald-500/10 text-white'
-                          : 'border-slate-700 hover:border-slate-600 hover:bg-slate-800/50 text-slate-300'
-                      }`}>
-                      <div className="flex items-center gap-3">
-                        <span className={`w-9 h-9 rounded-lg flex items-center justify-center text-sm font-medium flex-shrink-0 transition-all ${
-                          answers[currentQuestion.id] === opt.id ? 'bg-emerald-500 text-white' : 'bg-slate-800 text-slate-400'
-                        }`}>{opt.label}</span>
-                        <span className="text-sm">{opt.text}</span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Bottom Nav */}
-          <div className="bg-slate-900/80 backdrop-blur-xl border-t border-slate-800 p-3 flex items-center justify-between flex-shrink-0">
-            <Button variant="outline" size="sm" onClick={() => navigateQuestion(Math.max(0, currentQ - 1))}
-              disabled={currentQ === 0} className="border-slate-700 text-slate-300 hover:bg-slate-800">
-              <ChevronLeft className="w-4 h-4 mr-1" /> Previous
-            </Button>
-            <div className="flex items-center gap-2">
-              <Button variant={flagged.has(currentQuestion?.id) ? 'default' : 'outline'} size="sm"
-                onClick={() => currentQuestion && handleToggleFlag(currentQuestion.id)}
-                className={flagged.has(currentQuestion?.id) ? 'bg-amber-500 hover:bg-amber-400 text-white' : 'border-slate-700 text-slate-300 hover:bg-slate-800'}>
-                <Flag className="w-4 h-4 mr-1" />{flagged.has(currentQuestion?.id) ? 'Flagged' : 'Flag'}
-              </Button>
-              <span className="text-sm text-slate-500 min-w-[60px] text-center">{currentQ + 1} / {questions.length}</span>
-            </div>
-            <Button variant="outline" size="sm" onClick={() => navigateQuestion(Math.min(questions.length - 1, currentQ + 1))}
-              disabled={currentQ === questions.length - 1} className="border-slate-700 text-slate-300 hover:bg-slate-800">
-              Next <ChevronRight className="w-4 h-4 ml-1" />
-            </Button>
           </div>
-        </div>
+        )}
 
         {/* Question Navigator Sidebar */}
-        <div className="hidden md:block w-52 border-l border-slate-800 bg-slate-900/50 overflow-y-auto">
-          <div className="p-3">
-            <h3 className="text-xs font-semibold text-slate-500 uppercase mb-2">Questions</h3>
-            {sectionA.length > 0 && (
-              <div className="mb-3">
-                <p className="text-xs text-slate-600 mb-1.5">Section A</p>
-                <div className="grid grid-cols-5 gap-1">
-                  {sectionA.map(q => {
-                    const gi = questions.indexOf(q)
-                    return (
-                      <button key={q.id} onClick={() => navigateQuestion(gi)}
-                        className={`w-8 h-8 rounded-lg text-xs font-medium transition-all relative ${
-                          currentQ === gi ? 'bg-emerald-600 text-white' :
-                          answers[q.id] ? 'bg-emerald-500/20 text-emerald-400' :
-                          'bg-slate-800 text-slate-500 hover:bg-slate-700'
-                        }`}>
-                        {gi + 1}
-                        {flagged.has(q.id) && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-amber-400 rounded-full" />}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-            {sectionB.length > 0 && (
-              <div>
-                <p className="text-xs text-slate-600 mb-1.5">Section B/C</p>
-                <div className="grid grid-cols-5 gap-1">
-                  {sectionB.map(q => {
-                    const gi = questions.indexOf(q)
-                    return (
-                      <button key={q.id} onClick={() => navigateQuestion(gi)}
-                        className={`w-8 h-8 rounded-lg text-xs font-medium transition-all relative ${
-                          currentQ === gi ? 'bg-emerald-600 text-white' :
-                          answers[q.id] ? 'bg-emerald-500/20 text-emerald-400' :
-                          'bg-slate-800 text-slate-500 hover:bg-slate-700'
-                        }`}>
-                        {gi + 1}
-                        {flagged.has(q.id) && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-amber-400 rounded-full" />}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-            <Separator className="my-3 bg-slate-800" />
-            <div className="space-y-1.5 text-xs">
-              {[['bg-emerald-500/20', 'Answered'], ['bg-slate-800', 'Unanswered'], ['bg-emerald-600', 'Current'], ['bg-amber-400', 'Flagged']].map(([bg, label]) => (
-                <div key={label} className="flex items-center gap-2">
-                  <span className={`w-3 h-3 rounded ${bg}`} /> <span className="text-slate-500">{label}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+        <div className="hidden md:flex w-14 border-l border-slate-800 bg-slate-900/50 flex-col items-center py-3 gap-1 overflow-y-auto">
+          {questions.map((q, idx) => (
+            <button key={q.id} onClick={() => navigateQuestion(idx)}
+              className={`w-9 h-9 rounded-lg text-xs font-medium transition-all relative ${statusColors[getQuestionStatus(q.id)]}`}>
+              {idx + 1}
+              {flagged.has(q.id) && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-amber-400 rounded-full" />}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Floating Tool Panel */}
+      {/* ═══ BOTTOM BAR (Zone 3) ═══ */}
+      <div className="bg-slate-900 border-t border-slate-800 p-2 flex items-center justify-between flex-shrink-0 z-30">
+        <Button variant="outline" size="sm" onClick={() => navigateQuestion(Math.max(0, currentQ - 1))}
+          disabled={currentQ === 0} className="border-slate-700 text-slate-300 hover:bg-slate-800 h-9">
+          <ChevronLeft className="w-4 h-4 mr-1" /> Previous
+        </Button>
+
+        <div className="flex items-center gap-3">
+          {/* Annotation buttons */}
+          <div className="hidden sm:flex items-center gap-0.5">
+            {HIGHLIGHT_COLORS.map(hc => (
+              <button key={hc.mode} onClick={() => setAnnotationMode(annotationMode === hc.mode ? 'none' : hc.mode)}
+                className={`w-7 h-7 rounded flex items-center justify-center text-[10px] transition-all ${
+                  annotationMode === hc.mode ? `${hc.className} ring-1 ring-white/30` : 'text-slate-500 hover:text-slate-300'
+                }`} title={`Highlight ${hc.label}`}>
+                <Highlighter className="w-3.5 h-3.5" />
+              </button>
+            ))}
+            <button onClick={() => setAnnotationMode(annotationMode === 'strikethrough' ? 'none' : 'strikethrough')}
+              className={`w-7 h-7 rounded flex items-center justify-center text-[10px] transition-all ${
+                annotationMode === 'strikethrough' ? 'bg-red-500/20 text-red-400 ring-1 ring-red-400/30' : 'text-slate-500 hover:text-slate-300'
+              }`} title="Strikethrough">
+              <Strikethrough className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <Separator orientation="vertical" className="h-5 bg-slate-700 hidden sm:block" />
+
+          <Button variant={flagged.has(currentQuestion?.id) ? 'default' : 'outline'} size="sm"
+            onClick={() => currentQuestion && handleToggleFlag(currentQuestion.id)}
+            className={flagged.has(currentQuestion?.id) ? 'bg-amber-500 hover:bg-amber-400 text-white h-9' : 'border-slate-700 text-slate-300 hover:bg-slate-800 h-9'}>
+            <Flag className="w-3.5 h-3.5 mr-1" />{flagged.has(currentQuestion?.id) ? 'Flagged' : 'Flag'}
+          </Button>
+          <span className="text-sm text-slate-500 min-w-[60px] text-center tabular-nums">{currentQ + 1} / {questions.length}</span>
+        </div>
+
+        <Button variant="outline" size="sm" onClick={() => navigateQuestion(Math.min(questions.length - 1, currentQ + 1))}
+          disabled={currentQ === questions.length - 1} className="border-slate-700 text-slate-300 hover:bg-slate-800 h-9">
+          Next <ChevronRight className="w-4 h-4 ml-1" />
+        </Button>
+      </div>
+
+      {/* ═══ NAVIGATOR OVERLAY ═══ */}
       <AnimatePresence>
-        {activeTool !== 'none' && (
+        {navigatorOpen && (
+          <>
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-black/60 navigator-overlay z-40" onClick={() => setNavigatorOpen(false)} />
+            <motion.div initial={{ opacity: 0, scale: 0.95, y: -20 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: -20 }}
+              className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-6 w-[90vw] max-w-md">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Grid3X3 className="w-5 h-5 text-emerald-400" /> Question Navigator
+                </h3>
+                <button onClick={() => setNavigatorOpen(false)} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+              </div>
+
+              {sectionA.length > 0 && (
+                <div className="mb-4">
+                  <p className="text-xs font-medium text-slate-400 mb-2 uppercase tracking-wider">Section A — Standalone</p>
+                  <div className="flex flex-wrap gap-2">
+                    {sectionA.map(q => {
+                      const gi = questions.indexOf(q)
+                      return (
+                        <button key={q.id} onClick={() => { navigateQuestion(gi); setNavigatorOpen(false) }}
+                          className={`w-11 h-11 rounded-lg text-sm font-medium transition-all relative ${statusColors[getQuestionStatus(q.id)]}`}>
+                          {gi + 1}
+                          {flagged.has(q.id) && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-amber-400 rounded-full border border-slate-900" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {sectionB.length > 0 && (
+                <div className="mb-4">
+                  <p className="text-xs font-medium text-slate-400 mb-2 uppercase tracking-wider">Section B/C — Case Study</p>
+                  <div className="flex flex-wrap gap-2">
+                    {sectionB.map(q => {
+                      const gi = questions.indexOf(q)
+                      return (
+                        <button key={q.id} onClick={() => { navigateQuestion(gi); setNavigatorOpen(false) }}
+                          className={`w-11 h-11 rounded-lg text-sm font-medium transition-all relative ${statusColors[getQuestionStatus(q.id)]}`}>
+                          {gi + 1}
+                          {flagged.has(q.id) && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-amber-400 rounded-full border border-slate-900" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-3 pt-3 border-t border-slate-800 text-xs">
+                {Object.entries({ current: 'Current', answered: 'Answered', flagged: 'Flagged', unanswered: 'Unanswered' }).map(([key, label]) => (
+                  <div key={key} className="flex items-center gap-1.5">
+                    <span className={`w-4 h-4 rounded ${statusColors[key].split(' ')[0]}`} />
+                    <span className="text-slate-500">{label}</span>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* ═══ FLOATING TOOL PANELS ═══ */}
+      <AnimatePresence>
+        {activeTool === 'calculator' && (
           <motion.div
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="fixed bottom-4 right-4 z-50 w-80 sm:w-96 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl shadow-black/40 max-h-[60vh] overflow-hidden flex flex-col"
+            className="fixed bottom-16 right-4 z-50 w-72 floating-panel bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden"
           >
-            <div className="flex items-center justify-between p-3 border-b border-slate-800">
-              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                {activeTool === 'calculator' && <Calculator className="w-4 h-4 text-emerald-400" />}
-                {activeTool === 'scratchpad' && <PenTool className="w-4 h-4 text-emerald-400" />}
-                {activeTool === 'calculator' ? 'Calculator' : 'Scratchpad'}
-              </h3>
-              <Button variant="ghost" size="sm" onClick={() => toggleTool(activeTool)} className="text-slate-400 hover:text-white h-7 w-7 p-0">✕</Button>
-            </div>
-            <div className="flex-1 overflow-y-auto">
-              {activeTool === 'calculator' && <CalculatorTool />}
-              {activeTool === 'scratchpad' && <ScratchpadTool content={scratchpadContent} onChange={setScratchpadContent} />}
-            </div>
+            <CalculatorTool floating onClose={() => toggleTool('calculator')} />
           </motion.div>
         )}
       </AnimatePresence>
+
+      <AnimatePresence>
+        {activeTool === 'scratchpad' && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed bottom-16 right-4 z-50 w-80 sm:w-96 h-72 floating-panel bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden flex flex-col"
+          >
+            <div className="flex items-center justify-between px-3 py-2 bg-slate-800/80 border-b border-slate-700">
+              <span className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
+                <PenTool className="w-3.5 h-3.5 text-emerald-400" /> Scratchpad
+              </span>
+              <button onClick={() => toggleTool('scratchpad')} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ScratchpadTool content={scratchpadContent} onChange={setScratchpadContent} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+// ─── Question Display Component ─────────────────
+function QuestionDisplay({
+  question, questionIndex, totalQuestions, answers, onSelectOption, annotationMode
+}: {
+  question: Question | undefined
+  questionIndex: number
+  totalQuestions: number
+  answers: Record<string, string>
+  onSelectOption: (questionId: string, optionId: string) => void
+  annotationMode: AnnotationMode
+}) {
+  if (!question) return null
+
+  const handleTextMouseUp = () => {
+    if (annotationMode === 'none') return
+    const selection = window.getSelection()
+    if (!selection || selection.isCollapsed) return
+    // Apply highlight/strikethrough by wrapping the selected text
+    const range = selection.getRangeAt(0)
+    const span = document.createElement('span')
+    if (annotationMode.startsWith('highlight-')) {
+      const color = annotationMode.replace('highlight-', '')
+      span.className = `highlight-${color}`
+    } else if (annotationMode === 'strikethrough') {
+      span.className = 'strikethrough-text'
+    }
+    try {
+      range.surroundContents(span)
+    } catch {
+      // Cross-element selection - just clear
+    }
+    selection.removeAllRanges()
+  }
+
+  return (
+    <div>
+      <div className="mb-5">
+        <div className="flex items-center gap-2 mb-2">
+          <Badge variant="secondary" className="bg-slate-800 text-slate-400 border-0 text-[10px]">
+            Section {question.section} — Q{questionIndex + 1} of {totalQuestions}
+          </Badge>
+          <Badge variant="secondary" className="bg-slate-800 text-slate-400 border-0 text-[10px]">
+            {question.points} mark{question.points > 1 ? 's' : ''}
+          </Badge>
+          {question.type !== 'MCQ' && (
+            <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-400 border-0 text-[10px]">
+              {question.type.replace('_', ' ')}
+            </Badge>
+          )}
+        </div>
+        <h2 className="text-base font-medium text-white leading-relaxed"
+          onMouseUp={handleTextMouseUp}>{question.text}</h2>
+      </div>
+
+      <div className="space-y-2.5">
+        {question.options.map(opt => (
+          <button key={opt.id} onClick={() => onSelectOption(question.id, opt.id)}
+            className={`w-full text-left p-3 rounded-xl border transition-all duration-150 group ${
+              answers[question.id] === opt.id
+                ? 'border-emerald-500 bg-emerald-500/10 text-white'
+                : 'border-slate-700 hover:border-slate-600 hover:bg-slate-800/50 text-slate-300'
+            }`}>
+            <div className="flex items-center gap-3">
+              <span className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-medium transition-all flex-shrink-0 ${
+                answers[question.id] === opt.id ? 'bg-emerald-500 text-white' : 'bg-slate-800 text-slate-400 group-hover:bg-slate-700'
+              }`}>{opt.label}</span>
+              <span className="text-sm leading-relaxed">{opt.text}</span>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {question.options.length === 0 && question.type === 'FILL_BLANK' && (
+        <div className="mt-4">
+          <input type="text" placeholder="Type your answer..."
+            className="w-full p-3 rounded-xl bg-slate-800/50 border border-slate-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+      )}
+
+      {question.options.length === 0 && question.type === 'NUMBER_ENTRY' && (
+        <div className="mt-4">
+          <input type="number" placeholder="Enter number..."
+            className="w-full p-3 rounded-xl bg-slate-800/50 border border-slate-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+      )}
     </div>
   )
 }
