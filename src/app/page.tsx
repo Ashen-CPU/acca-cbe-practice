@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react'
 import { useAppStore } from '@/stores/app-store'
-import { LoginView } from '@/components/dashboard/login-view'
 import { DashboardView } from '@/components/dashboard/dashboard-view'
 import { SubjectView } from '@/components/dashboard/subject-view'
 import { PracticeView } from '@/components/workspace/practice-view'
@@ -12,11 +11,48 @@ import { ImportView } from '@/components/workspace/import-view'
 import { HashtagView } from '@/components/workspace/hashtag-view'
 
 export default function Home() {
-  const { currentView } = useAppStore()
+  const { currentView, currentUser, setCurrentUser, navigate } = useAppStore()
+  const [booting, setBooting] = useState(true)
+
+  // Auto-seed & boot on first visit — no login gate
+  useEffect(() => {
+    const boot = async () => {
+      try {
+        await fetch('/api/seed')
+        if (!currentUser) {
+          const res = await fetch('/api/dashboard')
+          const data = await res.json()
+          if (data.user) {
+            setCurrentUser(data.user)
+          }
+        }
+      } catch (e) {
+        console.error('Boot error:', e)
+      } finally {
+        setBooting(false)
+      }
+    }
+    boot()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Show splash while booting
+  if (booting) {
+    return (
+      <div className="min-h-screen bg-[#0a0f1a] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <div className="animate-pulse w-10 h-10 rounded-xl bg-emerald-500/20" />
+          <span className="text-slate-500 text-sm">Loading ExamRoom...</span>
+        </div>
+      </div>
+    )
+  }
+
+  // If still on login view (stale persist), redirect to dashboard
+  if (currentView.type === 'login') {
+    navigate({ type: 'dashboard' })
+  }
 
   switch (currentView.type) {
-    case 'login':
-      return <LoginView />
     case 'dashboard':
       return <DashboardView />
     case 'subject':
@@ -28,7 +64,7 @@ export default function Home() {
     case 'hashtag':
       return <HashtagView tagName={currentView.tagName} />
     default:
-      return <LoginView />
+      return <DashboardView />
   }
 }
 

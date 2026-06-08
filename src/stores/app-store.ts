@@ -200,7 +200,7 @@ export const useAppStore = create<AppState>()(
       setCurrentUser: (user) => set({ currentUser: user }),
 
       // Navigation
-      currentView: { type: 'login' },
+      currentView: { type: 'dashboard' },
       viewHistory: [],
       navigate: (view) => {
         const { currentView, viewHistory } = get()
