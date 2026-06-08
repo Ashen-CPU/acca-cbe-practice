@@ -163,13 +163,29 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
 
   const handleStartExam = () => { setIsRunning(true); setPhase('exam'); setQuestionStartTime(Date.now()) }
 
-  // ─── KEYBOARD NAVIGATION ────────────────────
+  // ─── PREVENT ACCIDENTAL PAGE CLOSE DURING EXAM ───
+  useEffect(() => {
+    if (phase !== 'exam') return
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      // Modern browsers require returnValue to be set
+      e.returnValue = 'Your exam is in progress. Are you sure you want to leave?'
+      return e.returnValue
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [phase])
+
+  // ─── KEYBOARD NAVIGATION & SHORTCUTS ──────────
   useEffect(() => {
     if (phase !== 'exam') return
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement
       // Don't intercept when typing in inputs
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+        // But still allow Ctrl+G and Escape from inputs
+        if (!((e.ctrlKey || e.metaKey) && e.key === 'g') && e.key !== 'Escape') return
+      }
 
       const totalQ = workspace?.questions?.length || 0
       if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
@@ -178,11 +194,21 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
       } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
         e.preventDefault()
         if (currentQ < totalQ - 1) navigateQuestion(currentQ + 1)
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
+        // Ctrl+G opens navigator (ACCA CBE standard)
+        e.preventDefault()
+        setNavigatorOpen(true)
+      } else if (e.key === 'Escape' && navigatorOpen) {
+        setNavigatorOpen(false)
+      } else if (e.key === 'F3') {
+        // F3 also opens navigator
+        e.preventDefault()
+        setNavigatorOpen(true)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [phase, currentQ, workspace?.questions?.length])
+  }, [phase, currentQ, workspace?.questions?.length, navigatorOpen])
 
   const handleSubmitForReview = () => {
     recordQuestionTime(); setIsRunning(false); setPhase('review')
@@ -190,20 +216,8 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
 
   const handleConfirmSubmit = async () => {
     setPhase('results')
-    const questions = workspace?.questions || []
-    let correct = 0, wrong = 0, skipped = 0, totalPoints = 0, earnedPoints = 0
-    questions.forEach(q => {
-      totalPoints += q.points
-      const selected = answers[q.id]
-      if (!selected) { skipped++ }
-      else {
-        const correctOpt = q.options.find(o => o.isCorrect)
-        if (correctOpt && selected === correctOpt.id) { correct++; earnedPoints += q.points }
-        else wrong++
-      }
-    })
+    const { correct, wrong, skipped, totalPoints, earnedPoints, percentage } = calculateScore()
     const timeUsed = (workspace?.timeLimit || 2700) - timer
-    const percentage = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0
 
     // XP & engagement
     const xpEarned = correct * 10 + (percentage >= 50 ? 50 : 0) + (percentage >= 80 ? 50 : 0)
@@ -274,12 +288,48 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
     questions.forEach(q => {
       totalPoints += q.points
       const selected = answers[q.id]
-      if (!selected) skipped++
-      else {
+      if (!selected) { skipped++; return }
+
+      const qType = q.type.toUpperCase()
+      const correctAnswer = q.correctAnswer
+
+      // ─── MCQ: match by option ID or label ───
+      if (qType === 'MCQ') {
         const correctOpt = q.options.find(o => o.isCorrect)
-        if (correctOpt && selected === correctOpt.id) { correct++; earnedPoints += q.points }
+        if ((correctOpt && selected === correctOpt.id) || selected === correctAnswer) {
+          correct++; earnedPoints += q.points
+        } else wrong++
+      }
+      // ─── MULTI_RESPONSE: selected is comma-separated labels like "A,C" ───
+      else if (qType === 'MULTI_RESPONSE') {
+        if (!correctAnswer) { wrong++; return }
+        const correctLabels = correctAnswer.split(',').map(s => s.trim().toUpperCase()).sort().join(',')
+        const selectedLabels = selected.split(',').map(s => s.trim().toUpperCase()).sort().join(',')
+        if (correctLabels === selectedLabels) { correct++; earnedPoints += q.points }
         else wrong++
       }
+      // ─── NUMBER_ENTRY: compare numeric values ───
+      else if (qType === 'NUMBER_ENTRY') {
+        if (!correctAnswer) { wrong++; return }
+        const expected = parseFloat(correctAnswer)
+        const given = parseFloat(selected)
+        if (!isNaN(expected) && !isNaN(given) && Math.abs(expected - given) < 0.05) {
+          correct++; earnedPoints += q.points
+        } else wrong++
+      }
+      // ─── FILL_BLANK / DROPDOWN: exact match (case-insensitive) ───
+      else if (qType === 'FILL_BLANK' || qType === 'DROPDOWN') {
+        if (!correctAnswer) { wrong++; return }
+        if (selected.trim().toLowerCase() === correctAnswer.trim().toLowerCase()) {
+          correct++; earnedPoints += q.points
+        } else wrong++
+      }
+      // ─── OPEN_ENDED: always count as "attempted", give partial credit if answered ───
+      else if (qType === 'OPEN_ENDED') {
+        if (selected.trim().length > 10) { correct++; earnedPoints += q.points }
+        else wrong++
+      }
+      else wrong++
     })
     return { correct, wrong, skipped, totalPoints, earnedPoints, percentage: totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0 }
   }
@@ -1036,7 +1086,8 @@ function QuestionDisplay({
       </div>
 
       <div className="space-y-2.5">
-        {question.options.map(opt => (
+        {/* ─── MCQ: Radio button options ─── */}
+        {(question.type === 'MCQ' || (!['MULTI_RESPONSE','FILL_BLANK','NUMBER_ENTRY','DROPDOWN','OPEN_ENDED'].includes(question.type) && question.options.length > 0)) && question.options.map(opt => (
           <button key={opt.id} onClick={() => onSelectOption(question.id, opt.id)}
             className={`w-full text-left p-3 rounded-xl border transition-all duration-150 group ${
               answers[question.id] === opt.id
@@ -1051,21 +1102,97 @@ function QuestionDisplay({
             </div>
           </button>
         ))}
+
+        {/* ─── MULTI_RESPONSE: Checkboxes ─── */}
+        {question.type === 'MULTI_RESPONSE' && question.options.map(opt => {
+          const currentAnswers = (answers[question.id] || '').split(',').filter(Boolean)
+          const isSelected = currentAnswers.includes(opt.label)
+          const toggleMulti = () => {
+            const newSelection = isSelected
+              ? currentAnswers.filter(l => l !== opt.label)
+              : [...currentAnswers, opt.label]
+            onSelectOption(question.id, newSelection.sort().join(','))
+          }
+          return (
+            <button key={opt.id} onClick={toggleMulti}
+              className={`w-full text-left p-3 rounded-xl border transition-all duration-150 group ${
+                isSelected
+                  ? 'border-amber-500 bg-amber-500/10 text-white'
+                  : 'border-slate-700 hover:border-slate-600 hover:bg-slate-800/50 text-slate-300'
+              }`}>
+              <div className="flex items-center gap-3">
+                <span className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-medium transition-all flex-shrink-0 ${
+                  isSelected ? 'bg-amber-500 text-white' : 'bg-slate-800 text-slate-400 group-hover:bg-slate-700'
+                }`}>
+                  {isSelected ? '✓' : opt.label}
+                </span>
+                <span className="text-sm leading-relaxed">{opt.text}</span>
+              </div>
+            </button>
+          )
+        })}
+        {question.type === 'MULTI_RESPONSE' && (
+          <p className="text-xs text-slate-500 mt-1">Select all that apply. Your answers: {answers[question.id] || 'None selected'}</p>
+        )}
+
+        {/* ─── NUMBER_ENTRY: Numeric input with ACCA-style box ─── */}
+        {question.type === 'NUMBER_ENTRY' && (
+          <div className="mt-4">
+            <div className="relative">
+              <input type="number" step="any" placeholder="Enter your answer"
+                value={answers[question.id] || ''}
+                onChange={(e) => onSelectOption(question.id, e.target.value)}
+                className="w-full p-4 rounded-xl bg-slate-800/30 border-2 border-slate-600 text-white placeholder-slate-500 text-lg font-mono text-center focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 transition-all"
+                style={{ MozAppearance: 'textfield' }}
+              />
+              <div className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-500">#</div>
+            </div>
+            <p className="text-xs text-slate-500 mt-1 text-center">Enter a numeric value (e.g., 33.3, 1100)</p>
+          </div>
+        )}
+
+        {/* ─── FILL_BLANK: Text input with ACCA-style box ─── */}
+        {question.type === 'FILL_BLANK' && (
+          <div className="mt-4">
+            <input type="text" placeholder="Type your answer"
+              value={answers[question.id] || ''}
+              onChange={(e) => onSelectOption(question.id, e.target.value)}
+              className="w-full p-4 rounded-xl bg-slate-800/30 border-2 border-slate-600 border-dashed text-white placeholder-slate-500 text-base focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 transition-all"
+            />
+            <p className="text-xs text-slate-500 mt-1">Enter the word or phrase that fills the blank</p>
+          </div>
+        )}
+
+        {/* ─── DROPDOWN: Select from options ─── */}
+        {question.type === 'DROPDOWN' && question.options.length > 0 && (
+          <div className="mt-4">
+            <select value={answers[question.id] || ''}
+              onChange={(e) => onSelectOption(question.id, e.target.value)}
+              className="w-full p-4 rounded-xl bg-slate-800/50 border-2 border-slate-600 text-white text-base focus:outline-none focus:border-emerald-500 appearance-none cursor-pointer"
+              style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'12\' height=\'12\' viewBox=\'0 0 12 12\'%3E%3Cpath d=\'M6 8L1 3h10z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 12px center' }}>
+              <option value="" disabled>Select an answer...</option>
+              {question.options.map(opt => (
+                <option key={opt.id} value={opt.label}>{opt.label}) {opt.text}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* ─── OPEN_ENDED: Textarea for constructed response ─── */}
+        {question.type === 'OPEN_ENDED' && (
+          <div className="mt-4">
+            <textarea placeholder="Write your answer here..." rows={6}
+              value={answers[question.id] || ''}
+              onChange={(e) => onSelectOption(question.id, e.target.value)}
+              className="w-full p-4 rounded-xl bg-slate-800/30 border-2 border-slate-600 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 transition-all resize-y min-h-[120px]"
+            />
+            <div className="flex justify-between mt-1">
+              <p className="text-xs text-slate-500">Constructed response — write a detailed answer</p>
+              <p className="text-xs text-slate-600">{(answers[question.id] || '').length} chars</p>
+            </div>
+          </div>
+        )}
       </div>
-
-      {question.options.length === 0 && question.type === 'FILL_BLANK' && (
-        <div className="mt-4">
-          <input type="text" placeholder="Type your answer..."
-            className="w-full p-3 rounded-xl bg-slate-800/50 border border-slate-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500" />
-        </div>
-      )}
-
-      {question.options.length === 0 && question.type === 'NUMBER_ENTRY' && (
-        <div className="mt-4">
-          <input type="number" placeholder="Enter number..."
-            className="w-full p-3 rounded-xl bg-slate-800/50 border border-slate-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500" />
-        </div>
-      )}
     </div>
   )
 }
