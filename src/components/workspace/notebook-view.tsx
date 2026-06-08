@@ -35,7 +35,19 @@ export function NotebookView({ workspaceId }: { workspaceId: string }) {
         setWorkspace(data)
         if (data.workspaceState) {
           setScratchpadContent(data.workspaceState.scratchpadContent || '')
-          try { const parsed = JSON.parse(data.workspaceState.spreadsheetData || '{}'); setSpreadsheetData(parsed.cells || parsed || {}) } catch { setSpreadsheetData({}) }
+          try {
+            const parsed = JSON.parse(data.workspaceState.spreadsheetData || '{}')
+            // Handle both { cells: {...} } and direct {...} formats
+            if (parsed.cells && typeof parsed.cells === 'object') {
+              setSpreadsheetData(parsed.cells)
+            } else if (typeof parsed === 'object' && !parsed.rows) {
+              setSpreadsheetData(parsed)
+            } else if (parsed.rows && parsed.cells) {
+              setSpreadsheetData(parsed.cells)
+            } else {
+              setSpreadsheetData({})
+            }
+          } catch { setSpreadsheetData({}) }
           setWordDocContent(data.workspaceState.wordDocContent || '')
         }
       } catch (error) { console.error('Failed to load workspace:', error) }

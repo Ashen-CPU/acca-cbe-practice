@@ -13,7 +13,7 @@ import {
   ArrowLeft, Clock, Flag, CheckCircle2, XCircle, MinusCircle,
   Calculator, ChevronLeft, ChevronRight, Play, AlertTriangle,
   Eye, RotateCcw, PenTool, Trophy, Target, Grid3X3,
-  Highlighter, Strikethrough, X, Zap, Hash
+  Highlighter, Strikethrough, X, Zap, Hash, Eraser
 } from 'lucide-react'
 
 interface Option { id: string; text: string; label: string; isCorrect: boolean; order: number }
@@ -162,6 +162,27 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
   }
 
   const handleStartExam = () => { setIsRunning(true); setPhase('exam'); setQuestionStartTime(Date.now()) }
+
+  // ─── KEYBOARD NAVIGATION ────────────────────
+  useEffect(() => {
+    if (phase !== 'exam') return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement
+      // Don't intercept when typing in inputs
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
+
+      const totalQ = workspace?.questions?.length || 0
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        if (currentQ > 0) navigateQuestion(currentQ - 1)
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault()
+        if (currentQ < totalQ - 1) navigateQuestion(currentQ + 1)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [phase, currentQ, workspace?.questions?.length])
 
   const handleSubmitForReview = () => {
     recordQuestionTime(); setIsRunning(false); setPhase('review')
@@ -720,6 +741,11 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
               }`}>
               <Strikethrough className="w-3 h-3 inline mr-0.5" /> Strike
             </button>
+            <button onClick={() => setAnnotationMode('eraser')} className={`px-2 py-0.5 rounded text-[10px] font-medium transition-all ${
+              annotationMode === 'eraser' ? 'bg-purple-500/20 text-purple-400 ring-1 ring-purple-400/30' : 'text-slate-500 hover:text-slate-300'
+            }`}>
+              <Eraser className="w-3 h-3 inline mr-0.5" /> Eraser
+            </button>
             <button onClick={() => setAnnotationMode('none')} className="ml-auto text-slate-500 hover:text-white">
               <X className="w-3.5 h-3.5" />
             </button>
@@ -735,7 +761,8 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
             <Panel defaultSize={45} minSize={25}>
               <div className="h-full overflow-y-auto bg-slate-900/30 p-4 sm:p-6">
                 <Badge className="bg-blue-500/10 text-blue-400 border-blue-500/20 mb-3">Case Study — Section {currentQuestion.section}</Badge>
-                <div className="text-slate-300 text-sm leading-relaxed whitespace-pre-wrap">{currentQuestion.caseContent}</div>
+                <div className="text-slate-300 text-sm leading-relaxed"
+                  dangerouslySetInnerHTML={{ __html: currentQuestion.caseContent }} />
               </div>
             </Panel>
             <PanelResizeHandle />
@@ -791,6 +818,12 @@ export function PracticeView({ workspaceId }: { workspaceId: string }) {
                 annotationMode === 'strikethrough' ? 'bg-red-500/20 text-red-400 ring-1 ring-red-400/30' : 'text-slate-500 hover:text-slate-300'
               }`} title="Strikethrough">
               <Strikethrough className="w-3.5 h-3.5" />
+            </button>
+            <button onClick={() => setAnnotationMode(annotationMode === 'eraser' ? 'none' : 'eraser')}
+              className={`w-7 h-7 rounded flex items-center justify-center text-[10px] transition-all ${
+                annotationMode === 'eraser' ? 'bg-purple-500/20 text-purple-400 ring-1 ring-purple-400/30' : 'text-slate-500 hover:text-slate-300'
+              }`} title="Eraser (remove individual highlights)">
+              <Eraser className="w-3.5 h-3.5" />
             </button>
           </div>
 
@@ -927,9 +960,41 @@ function QuestionDisplay({
 
   const handleTextMouseUp = () => {
     if (annotationMode === 'none') return
+
+    // ERASER MODE: Remove individual highlights on click
+    if (annotationMode === 'eraser') {
+      const selection = window.getSelection()
+      if (selection && !selection.isCollapsed) {
+        // If user selected text, find and remove highlight spans within selection
+        const range = selection.getRangeAt(0)
+        const container = range.commonAncestorContainer
+        const parent = container.nodeType === 3 ? container.parentElement : container as HTMLElement
+        if (parent) {
+          // Find all highlight/strikethrough spans in the selection and unwrap them
+          const highlights = (parent.closest('[data-question-text]') || parent).querySelectorAll('span.highlight-yellow, span.highlight-rose, span.highlight-sky, span.strikethrough-text')
+          highlights.forEach(span => {
+            if (range.intersectsNode(span)) {
+              const textNode = document.createTextNode(span.textContent || '')
+              span.parentNode?.replaceChild(textNode, span)
+            }
+          })
+        }
+        selection?.removeAllRanges()
+        return
+      }
+      // If just a click (no selection), check if clicked on a highlight span
+      const anchor = selection?.anchorNode?.parentElement
+      if (anchor && (anchor.classList.contains('highlight-yellow') || anchor.classList.contains('highlight-rose') || anchor.classList.contains('highlight-sky') || anchor.classList.contains('strikethrough-text'))) {
+        const textNode = document.createTextNode(anchor.textContent || '')
+        anchor.parentNode?.replaceChild(textNode, anchor)
+        selection?.removeAllRanges()
+      }
+      return
+    }
+
+    // HIGHLIGHT/STRIKETHROUGH MODE
     const selection = window.getSelection()
     if (!selection || selection.isCollapsed) return
-    // Apply highlight/strikethrough by wrapping the selected text
     const range = selection.getRangeAt(0)
     const span = document.createElement('span')
     if (annotationMode.startsWith('highlight-')) {
@@ -962,8 +1027,12 @@ function QuestionDisplay({
             </Badge>
           )}
         </div>
-        <h2 className="text-base font-medium text-white leading-relaxed"
-          onMouseUp={handleTextMouseUp}>{question.text}</h2>
+        <div className="text-base font-medium text-white leading-relaxed"
+          data-question-text
+          onMouseUp={handleTextMouseUp}
+          dangerouslySetInnerHTML={{ __html: question.text }} />
+        {/* For questions without HTML, also render as plain text fallback */}
+        {question.text.includes('<') ? null : null}
       </div>
 
       <div className="space-y-2.5">

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useAppStore } from '@/stores/app-store'
 import { Move, X, ToggleLeft, ToggleRight } from 'lucide-react'
@@ -9,194 +9,293 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
   const { calculatorMode, toggleCalculatorMode } = useAppStore()
   const isScientific = calculatorMode === 'scientific'
 
-  const [display, setDisplay] = useState('0')
+  // Expression-based calculator like a real scientific calculator
   const [expression, setExpression] = useState('')
-  const [previousValue, setPreviousValue] = useState<number | null>(null)
-  const [operation, setOperation] = useState<string | null>(null)
-  const [resetDisplay, setResetDisplay] = useState(false)
+  const [result, setResult] = useState('0')
+  const [history, setHistory] = useState('') // Shows previous expression
   const [memory, setMemory] = useState<number>(0)
   const [angleMode, setAngleMode] = useState<'DEG' | 'RAD'>('DEG')
   const [hasError, setHasError] = useState(false)
+  const [justEvaluated, setJustEvaluated] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
 
-  const handleNumber = useCallback((num: string) => {
-    if (hasError) { setHasError(false); setDisplay(num); setExpression(num); return }
-    if (resetDisplay) { setDisplay(num); setExpression(num); setResetDisplay(false) }
-    else {
-      const newDisplay = display === '0' && num !== '.' ? num : display + num
-      const newExpr = expression === '0' && num !== '.' ? num : expression + num
-      setDisplay(newDisplay)
-      setExpression(newExpr)
+  // ─── KEYBOARD SUPPORT ─────────────────────────
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Only handle when calculator is visible/focused
+      if (!containerRef.current?.isConnected) return
+
+      // Don't intercept if user is typing in an input/textarea
+      const target = e.target as HTMLElement
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
+
+      const key = e.key
+
+      // Number keys
+      if (key >= '0' && key <= '9') { e.preventDefault(); appendToExpression(key) }
+      else if (key === '.') { e.preventDefault(); appendToExpression('.') }
+      // Operators
+      else if (key === '+') { e.preventDefault(); appendToExpression('+') }
+      else if (key === '-') { e.preventDefault(); appendToExpression('-') }
+      else if (key === '*') { e.preventDefault(); appendToExpression('×') }
+      else if (key === '/') { e.preventDefault(); appendToExpression('÷') }
+      else if (key === '%') { e.preventDefault(); handlePercent() }
+      else if (key === '^') { e.preventDefault(); appendToExpression('^') }
+      // Parens
+      else if (key === '(') { e.preventDefault(); appendToExpression('(') }
+      else if (key === ')') { e.preventDefault(); appendToExpression(')') }
+      // Evaluate
+      else if (key === 'Enter' || key === '=') { e.preventDefault(); evaluate() }
+      // Backspace
+      else if (key === 'Backspace') { e.preventDefault(); handleBackspace() }
+      // Clear
+      else if (key === 'Escape') { e.preventDefault(); handleClear() }
+      // Delete = CE
+      else if (key === 'Delete') { e.preventDefault(); handleClearEntry() }
     }
-  }, [display, expression, resetDisplay, hasError])
 
-  const handleDecimal = useCallback(() => {
-    if (hasError) { setHasError(false); setDisplay('0.'); setExpression('0.'); return }
-    if (resetDisplay) { setDisplay('0.'); setExpression('0.'); setResetDisplay(false) }
-    else if (!display.includes('.')) { setDisplay(display + '.'); setExpression(expression + '.') }
-  }, [display, expression, resetDisplay, hasError])
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [expression, justEvaluated, hasError]) // Re-bind when state changes
 
-  const calculate = (a: number, b: number, op: string): number => {
-    switch (op) {
-      case '+': return a + b
-      case '-': return a - b
-      case '×': return a * b
-      case '÷': return b !== 0 ? a / b : NaN
-      default: return b
+  // ─── EXPRESSION HANDLING ──────────────────────
+  const appendToExpression = useCallback((value: string) => {
+    if (hasError) { setHasError(false); setExpression(''); setResult('0') }
+
+    if (justEvaluated) {
+      setJustEvaluated(false)
+      // If the user types an operator after evaluation, continue with result
+      if (['+', '-', '×', '÷', '^'].includes(value)) {
+        setExpression(result + value)
+        setResult('0')
+        return
+      }
+      // If the user types a number, start fresh
+      setExpression(value)
+      setResult('0')
+      return
+    }
+
+    setExpression(prev => {
+      const newExpr = prev + value
+      // Try to evaluate in real-time
+      tryLiveEvaluate(newExpr)
+      return newExpr
+    })
+  }, [justEvaluated, hasError, result])
+
+  // Live evaluation as user types
+  const tryLiveEvaluate = (expr: string) => {
+    try {
+      const evalResult = safeEval(expr)
+      if (evalResult !== null && isFinite(evalResult)) {
+        setResult(formatNumber(evalResult))
+      }
+    } catch {
+      // Don't show error during typing
     }
   }
 
-  const handleOperation = useCallback((op: string) => {
-    if (hasError) return
-    const current = parseFloat(display)
-    if (isNaN(current)) return
-    if (previousValue !== null && operation) {
-      const result = calculate(previousValue, current, operation)
-      if (isNaN(result) || !isFinite(result)) { setDisplay('Error'); setExpression('Error'); setHasError(true); return }
-      const rounded = parseFloat(result.toPrecision(12))
-      setDisplay(String(rounded))
-      setExpression(String(rounded) + ' ' + op + ' ')
-      setPreviousValue(rounded)
-    } else {
-      setExpression(display + ' ' + op + ' ')
-      setPreviousValue(current)
-    }
-    setOperation(op)
-    setResetDisplay(true)
-  }, [display, expression, previousValue, operation, resetDisplay, hasError])
+  // ─── SAFE EVALUATION ─────────────────────────
+  const safeEval = (expr: string): number | null => {
+    if (!expr.trim()) return null
 
-  const handleEquals = useCallback(() => {
-    if (hasError) return
-    if (previousValue !== null && operation) {
-      const current = parseFloat(display)
-      const result = calculate(previousValue, current, operation)
-      if (isNaN(result) || !isFinite(result)) { setDisplay('Error'); setExpression('Error'); setHasError(true); return }
-      const rounded = parseFloat(result.toPrecision(12))
-      setExpression(expression + display + ' =')
-      setDisplay(String(rounded))
-      setPreviousValue(null)
-      setOperation(null)
-      setResetDisplay(true)
+    // Replace display symbols with JS operators
+    let jsExpr = expr
+      .replace(/×/g, '*')
+      .replace(/÷/g, '/')
+      .replace(/\^/g, '**')
+      .replace(/π/g, `(${Math.PI})`)
+      .replace(/e(?!x)/g, `(${Math.E})`)
+
+    // Handle % as percentage: "800*6%" = "800*0.06"
+    // Pattern: number% or )%
+    jsExpr = jsExpr.replace(/([\d.]+)%/g, '($1/100)')
+    // Also handle: number * number% → number * (number/100) which is already covered
+
+    // Handle implicit multiplication: 2π → 2*π, 3( → 3*(
+    jsExpr = jsExpr.replace(/(\d)\(/g, '$1*(')
+    jsExpr = jsExpr.replace(/(\d)π/g, '$1*(' + Math.PI + ')')
+    jsExpr = jsExpr.replace(/\)(\d)/g, ')*$1')
+    jsExpr = jsExpr.replace(/\)\(/g, ')*(')
+
+    // Handle scientific functions
+    jsExpr = jsExpr.replace(/sin\(/g, `Math.sin(${angleMode === 'DEG' ? 'Math.PI/180*' : ''}(`)
+    jsExpr = jsExpr.replace(/cos\(/g, `Math.cos(${angleMode === 'DEG' ? 'Math.PI/180*' : ''}(`)
+    jsExpr = jsExpr.replace(/tan\(/g, `Math.tan(${angleMode === 'DEG' ? 'Math.PI/180*' : ''}(`)
+    jsExpr = jsExpr.replace(/log\(/g, 'Math.log10(')
+    jsExpr = jsExpr.replace(/ln\(/g, 'Math.log(')
+    jsExpr = jsExpr.replace(/sqrt\(/g, 'Math.sqrt(')
+
+    // Count parentheses
+    const opens = (jsExpr.match(/\(/g) || []).length
+    const closes = (jsExpr.match(/\)/g) || []).length
+    for (let i = 0; i < opens - closes; i++) jsExpr += ')'
+
+    // Validate: only allow safe characters
+    if (!/^[\d+\-*/.()Math\s,sincotaglqrp10eE]*$/.test(jsExpr.replace(/Math\.\w+/g, 'Math'))) {
+      return null
     }
-  }, [display, expression, previousValue, operation, hasError])
+
+    // Use Function constructor for safe-ish evaluation
+    try {
+      const fn = new Function(`"use strict"; return (${jsExpr})`)
+      const val = fn()
+      return typeof val === 'number' ? val : null
+    } catch {
+      return null
+    }
+  }
+
+  const formatNumber = (num: number): string => {
+    if (Number.isInteger(num) && Math.abs(num) < 1e15) return num.toString()
+    // For decimals, show up to 10 significant digits
+    const formatted = parseFloat(num.toPrecision(10))
+    if (Math.abs(formatted) >= 1e15) return num.toExponential(6)
+    return formatted.toString()
+  }
+
+  // ─── BUTTON HANDLERS ──────────────────────────
+  const evaluate = useCallback(() => {
+    if (!expression.trim() || hasError) return
+
+    const evalResult = safeEval(expression)
+    if (evalResult === null || !isFinite(evalResult)) {
+      setHasError(true)
+      setResult('Error')
+      return
+    }
+
+    const formatted = formatNumber(evalResult)
+    setHistory(expression + ' =')
+    setResult(formatted)
+    setExpression(formatted)
+    setJustEvaluated(true)
+  }, [expression, hasError])
 
   const handleClear = useCallback(() => {
-    setDisplay('0'); setExpression(''); setPreviousValue(null)
-    setOperation(null); setResetDisplay(false); setHasError(false)
+    setExpression('')
+    setResult('0')
+    setHistory('')
+    setHasError(false)
+    setJustEvaluated(false)
   }, [])
 
   const handleClearEntry = useCallback(() => {
-    setDisplay('0'); setHasError(false)
+    setExpression('')
+    setResult('0')
+    setHasError(false)
   }, [])
 
   const handleBackspace = useCallback(() => {
     if (hasError) { handleClear(); return }
-    const newDisplay = display.length > 1 ? display.slice(0, -1) : '0'
-    setDisplay(newDisplay)
-  }, [display, hasError, handleClear])
+    if (justEvaluated) { handleClear(); return }
+    setExpression(prev => prev.slice(0, -1))
+    setResult('0')
+  }, [hasError, justEvaluated, handleClear])
 
   const handlePercent = useCallback(() => {
     if (hasError) return
-    const val = parseFloat(display)
-    setDisplay(String(parseFloat((val / 100).toPrecision(12))))
-    setResetDisplay(true)
-  }, [display, hasError])
+    appendToExpression('%')
+  }, [hasError, appendToExpression])
 
   const handleNegate = useCallback(() => {
     if (hasError) return
-    setDisplay(String(parseFloat(display) * -1))
-  }, [display, hasError])
+    if (expression.startsWith('-')) {
+      setExpression(prev => prev.slice(1))
+    } else if (expression) {
+      setExpression(prev => '-' + prev)
+    }
+  }, [hasError, expression])
 
-  const handleReciprocal = useCallback(() => {
-    if (hasError) return
-    const val = parseFloat(display)
-    if (val === 0) { setDisplay('Error'); setHasError(true); return }
-    setDisplay(String(parseFloat((1 / val).toPrecision(12))))
-    setResetDisplay(true)
-  }, [display, hasError])
+  const handleScientificFn = useCallback((fn: string) => {
+    if (hasError) { setHasError(false); setExpression('') }
+    if (justEvaluated) {
+      // Apply function to current result
+      setExpression(`${fn}(${result})`)
+      setJustEvaluated(false)
+      tryLiveEvaluate(`${fn}(${result})`)
+    } else {
+      appendToExpression(`${fn}(`)
+    }
+  }, [hasError, justEvaluated, result, appendToExpression])
 
   const handleSquare = useCallback(() => {
     if (hasError) return
-    const val = parseFloat(display)
-    setDisplay(String(parseFloat((val * val).toPrecision(12))))
-    setResetDisplay(true)
-  }, [display, hasError])
-
-  const handleCube = useCallback(() => {
-    if (hasError) return
-    const val = parseFloat(display)
-    setDisplay(String(parseFloat((val * val * val).toPrecision(12))))
-    setResetDisplay(true)
-  }, [display, hasError])
-
-  const handleSqrt = useCallback(() => {
-    if (hasError) return
-    const val = parseFloat(display)
-    if (val < 0) { setDisplay('Error'); setHasError(true); return }
-    setDisplay(String(parseFloat(Math.sqrt(val).toPrecision(12))))
-    setResetDisplay(true)
-  }, [display, hasError])
-
-  const handlePower = useCallback(() => {
-    if (hasError) return
-    handleOperation('^')
-  }, [hasError, handleOperation])
-
-  const handleTrig = (fn: 'sin' | 'cos' | 'tan') => {
-    if (hasError) return
-    const rad = angleMode === 'DEG' ? parseFloat(display) * (Math.PI / 180) : parseFloat(display)
-    let result: number
-    switch (fn) {
-      case 'sin': result = Math.sin(rad); break
-      case 'cos': result = Math.cos(rad); break
-      case 'tan': result = Math.tan(rad); break
+    if (justEvaluated) {
+      setExpression(`(${result})^2`)
+      setJustEvaluated(false)
+      tryLiveEvaluate(`(${result})^2`)
+    } else if (expression) {
+      appendToExpression('^2')
     }
-    if (!isFinite(result)) { setDisplay('Error'); setHasError(true); return }
-    setDisplay(String(parseFloat(result.toPrecision(12))))
-    setResetDisplay(true)
-  }
+  }, [hasError, justEvaluated, result, expression, appendToExpression])
 
-  const handleLog = useCallback(() => {
-    if (hasError) return
-    const val = parseFloat(display)
-    if (val <= 0) { setDisplay('Error'); setHasError(true); return }
-    setDisplay(String(parseFloat(Math.log10(val).toPrecision(12))))
-    setResetDisplay(true)
-  }, [display, hasError])
+  const handleSqrt = useCallback(() => handleScientificFn('sqrt'), [handleScientificFn])
+  const handleSin = useCallback(() => handleScientificFn('sin'), [handleScientificFn])
+  const handleCos = useCallback(() => handleScientificFn('cos'), [handleScientificFn])
+  const handleTan = useCallback(() => handleScientificFn('tan'), [handleScientificFn])
+  const handleLog = useCallback(() => handleScientificFn('log'), [handleScientificFn])
+  const handleLn = useCallback(() => handleScientificFn('ln'), [handleScientificFn])
 
-  const handleLn = useCallback(() => {
-    if (hasError) return
-    const val = parseFloat(display)
-    if (val <= 0) { setDisplay('Error'); setHasError(true); return }
-    setDisplay(String(parseFloat(Math.log(val).toPrecision(12))))
-    setResetDisplay(true)
-  }, [display, hasError])
+  const handlePower = useCallback(() => appendToExpression('^'), [appendToExpression])
+  const handleParenOpen = useCallback(() => appendToExpression('('), [appendToExpression])
+  const handleParenClose = useCallback(() => appendToExpression(')'), [appendToExpression])
 
   const handleFactorial = useCallback(() => {
     if (hasError) return
-    const val = parseInt(display)
-    if (val < 0 || val > 170) { setDisplay('Error'); setHasError(true); return }
-    let result = 1
-    for (let i = 2; i <= val; i++) result *= i
-    setDisplay(String(result))
-    setResetDisplay(true)
-  }, [display, hasError])
+    const val = justEvaluated ? parseFloat(result) : safeEval(expression)
+    if (val === null || val < 0 || val > 170 || !Number.isInteger(val)) {
+      setHasError(true); setResult('Error'); return
+    }
+    let fact = 1
+    for (let i = 2; i <= val; i++) fact *= i
+    const formatted = formatNumber(fact)
+    if (justEvaluated) {
+      setHistory(`${result}! =`)
+      setExpression(formatted)
+    } else {
+      setHistory(`${expression}! =`)
+      setExpression(formatted)
+    }
+    setResult(formatted)
+    setJustEvaluated(true)
+  }, [hasError, justEvaluated, result, expression])
 
-  const handlePi = useCallback(() => {
-    setDisplay(String(Math.PI))
-    setResetDisplay(true)
-  }, [])
+  const handleReciprocal = useCallback(() => {
+    if (hasError) return
+    const val = justEvaluated ? parseFloat(result) : safeEval(expression)
+    if (val === 0 || val === null) { setHasError(true); setResult('Error'); return }
+    const formatted = formatNumber(1 / val)
+    if (justEvaluated) {
+      setHistory(`1/(${result}) =`)
+      setExpression(formatted)
+    } else {
+      setHistory(`1/(${expression}) =`)
+      setExpression(formatted)
+    }
+    setResult(formatted)
+    setJustEvaluated(true)
+  }, [hasError, justEvaluated, result, expression])
 
-  const handleE = useCallback(() => {
-    setDisplay(String(Math.E))
-    setResetDisplay(true)
-  }, [])
+  const handlePi = useCallback(() => appendToExpression('π'), [appendToExpression])
+  const handleE = useCallback(() => appendToExpression('e'), [appendToExpression])
 
-  const handleMemoryStore = useCallback(() => setMemory(parseFloat(display)), [display])
-  const handleMemoryRecall = useCallback(() => { setDisplay(String(memory)); setResetDisplay(true) }, [memory])
-  const handleMemoryAdd = useCallback(() => setMemory(memory + parseFloat(display)), [memory, display])
+  const handleMemoryStore = useCallback(() => {
+    const val = safeEval(expression) || parseFloat(result) || 0
+    setMemory(val)
+  }, [expression, result])
+  const handleMemoryRecall = useCallback(() => {
+    appendToExpression(String(memory))
+  }, [memory, appendToExpression])
+  const handleMemoryAdd = useCallback(() => {
+    const val = safeEval(expression) || parseFloat(result) || 0
+    setMemory(prev => prev + val)
+  }, [expression, result])
   const handleMemoryClear = useCallback(() => setMemory(0), [])
 
-  const getButtonStyle = (btn: string, type: 'num' | 'op' | 'fn' | 'eq' | 'clear') => {
+  // ─── BUTTON STYLES ────────────────────────────
+  const getButtonStyle = (type: 'num' | 'op' | 'fn' | 'eq' | 'clear') => {
     if (type === 'eq') return 'bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-md shadow-emerald-500/20'
     if (type === 'clear') return 'bg-red-500/20 hover:bg-red-500/30 text-red-400 font-medium'
     if (type === 'op') return 'bg-slate-700 hover:bg-slate-600 text-emerald-400 font-semibold'
@@ -204,63 +303,68 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
     return 'bg-slate-800 hover:bg-slate-700 text-slate-200'
   }
 
-  const standardButtons = [
-    ['C', 'CE', '⌫', '÷'],
-    ['7', '8', '9', '×'],
-    ['4', '5', '6', '-'],
-    ['1', '2', '3', '+'],
-    ['±', '0', '.', '='],
-  ]
-
   const scientificExtra = [
     ['2nd', angleMode, 'MC', 'MR'],
     ['sin', 'cos', 'tan', '^'],
     ['log', 'ln', '√', 'x²'],
     ['π', 'e', 'n!', '1/x'],
+    ['(', ')', 'M+', 'MS'],
+  ]
+
+  const standardButtons = [
+    ['C', 'CE', '⌫', '÷'],
+    ['7', '8', '9', '×'],
+    ['4', '5', '6', '-'],
+    ['1', '2', '3', '+'],
+    ['±', '0', '.', '%'],
   ]
 
   const handleStandardButton = (btn: string) => {
-    if (btn >= '0' && btn <= '9') handleNumber(btn)
-    else if (btn === '.') handleDecimal()
+    if (btn >= '0' && btn <= '9') appendToExpression(btn)
+    else if (btn === '.') appendToExpression('.')
     else if (btn === 'C') handleClear()
     else if (btn === 'CE') handleClearEntry()
     else if (btn === '⌫') handleBackspace()
     else if (btn === '±') handleNegate()
     else if (btn === '%') handlePercent()
-    else if (['+', '-', '×', '÷'].includes(btn)) handleOperation(btn)
-    else if (btn === '=') handleEquals()
+    else if (['+', '-', '×', '÷'].includes(btn)) appendToExpression(btn)
+    else if (btn === '=') evaluate()
   }
 
   const handleScientificButton = (btn: string) => {
-    if (btn === 'sin') handleTrig('sin')
-    else if (btn === 'cos') handleTrig('cos')
-    else if (btn === 'tan') handleTrig('tan')
+    if (btn === 'sin') handleSin()
+    else if (btn === 'cos') handleCos()
+    else if (btn === 'tan') handleTan()
     else if (btn === 'log') handleLog()
     else if (btn === 'ln') handleLn()
     else if (btn === '√') handleSqrt()
     else if (btn === 'x²') handleSquare()
-    else if (btn === 'x³') handleCube()
     else if (btn === '^') handlePower()
     else if (btn === 'π') handlePi()
     else if (btn === 'e') handleE()
     else if (btn === 'n!') handleFactorial()
     else if (btn === '1/x') handleReciprocal()
+    else if (btn === '(') handleParenOpen()
+    else if (btn === ')') handleParenClose()
     else if (btn === 'MC') handleMemoryClear()
     else if (btn === 'MR') handleMemoryRecall()
-    else if (btn === '2nd') setAngleMode(a => a === 'DEG' ? 'RAD' : 'DEG')
-    else if (btn === 'DEG' || btn === 'RAD') setAngleMode(btn as 'DEG' | 'RAD')
     else if (btn === 'M+') handleMemoryAdd()
     else if (btn === 'MS') handleMemoryStore()
+    else if (btn === '2nd') setAngleMode(a => a === 'DEG' ? 'RAD' : 'DEG')
+    else if (btn === 'DEG' || btn === 'RAD') setAngleMode(btn as 'DEG' | 'RAD')
   }
 
+  // Display: show expression with blinking cursor, and result below
+  const displayExpression = expression || '0'
+
   return (
-    <div className={`flex flex-col ${floating ? '' : 'p-3'}`}>
+    <div ref={containerRef} className={`flex flex-col ${floating ? '' : 'p-3'}`} tabIndex={-1}>
       {/* Header */}
       {floating && (
         <div className="flex items-center justify-between px-3 py-2 bg-slate-800/80 border-b border-slate-700">
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span className="text-xs font-medium text-slate-300">TI-30XS</span>
+            <span className="text-xs font-medium text-slate-300">TI-30XS MultiView</span>
           </div>
           <div className="flex items-center gap-1">
             <button onClick={toggleCalculatorMode} className="text-slate-400 hover:text-white p-1 rounded transition-colors" title="Toggle mode">
@@ -275,8 +379,8 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
         </div>
       )}
 
-      {/* Display - TI-30XS style */}
-      <div className="bg-[#c8d5b0] mx-3 mt-3 mb-2 rounded-lg p-3 border-2 border-slate-600 shadow-inner">
+      {/* Display - TI-30XS MultiView style with blinking cursor */}
+      <div className="bg-[#c8d5b0] mx-3 mt-3 mb-2 rounded-lg p-3 border-2 border-slate-600 shadow-inner min-h-[80px] flex flex-col justify-end">
         <div className="flex items-center justify-between mb-1">
           <div className="flex gap-1">
             {isScientific && <span className="text-[10px] text-slate-600 font-mono">{angleMode}</span>}
@@ -286,13 +390,22 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
             {isScientific ? 'SCI' : 'STD'}
           </span>
         </div>
-        {expression && (
-          <div className="text-right text-xs text-slate-600 font-mono truncate mb-0.5 min-h-[16px]">
-            {expression}
+        {/* History line */}
+        {history && (
+          <div className="text-right text-xs text-slate-500 font-mono truncate mb-0.5 min-h-[16px]">
+            {history}
           </div>
         )}
-        <div className={`text-right font-mono font-bold truncate ${hasError ? 'text-red-700' : 'text-slate-900'} ${display.length > 10 ? 'text-lg' : 'text-2xl'}`}>
-          {display}
+        {/* Expression line with blinking cursor */}
+        <div className="text-right font-mono text-sm text-slate-700 truncate min-h-[20px] flex items-center justify-end">
+          <span>{displayExpression}</span>
+          {!justEvaluated && <span className="calc-cursor" />}
+        </div>
+        {/* Result line */}
+        <div className={`text-right font-mono font-bold truncate ${
+          hasError ? 'text-red-700' : 'text-slate-900'
+        } ${result.length > 10 ? 'text-lg' : 'text-2xl'}`}>
+          {result}
         </div>
       </div>
 
@@ -315,7 +428,7 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
           <div className="grid grid-cols-4 gap-1">
             {scientificExtra.flat().map((btn, idx) => (
               <button key={`sci-${idx}`} onClick={() => handleScientificButton(String(btn))}
-                className={`h-8 rounded text-xs font-medium transition-colors ${getButtonStyle(String(btn), 'fn')}`}>
+                className={`h-8 rounded text-xs font-medium transition-colors ${getButtonStyle('fn')}`}>
                 {btn}
               </button>
             ))}
@@ -334,12 +447,17 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
 
             return (
               <button key={`std-${idx}`} onClick={() => handleStandardButton(btn)}
-                className={`h-10 rounded-lg text-sm font-medium transition-colors ${getButtonStyle(btn, type)} ${btn === '0' ? '' : ''}`}>
+                className={`h-10 rounded-lg text-sm font-medium transition-colors ${getButtonStyle(type)}`}>
                 {btn}
               </button>
             )
           })}
+          {/* Equals button spanning full width below */}
         </div>
+        {/* Equals bar */}
+        <button onClick={evaluate} className="w-full mt-1 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-md shadow-emerald-500/20 transition-colors">
+          =
+        </button>
       </div>
     </div>
   )

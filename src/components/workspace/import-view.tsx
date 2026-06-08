@@ -1,12 +1,12 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { parseExamText, hasParseableQuestions, type ParsedQuestion } from '@/lib/mcq-parser'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent } from '@/components/ui/card'
-import { ArrowLeft, Upload, AlertTriangle, CheckCircle2, FileText, Sparkles } from 'lucide-react'
+import { ArrowLeft, Upload, AlertTriangle, CheckCircle2, FileText, Sparkles, FileUp } from 'lucide-react'
 import { motion } from 'framer-motion'
 
 interface ImportViewProps {
@@ -21,11 +21,43 @@ export function ImportView({ workspaceId, workspaceName, onImportComplete, onBac
   const [parsedResult, setParsedResult] = useState<ReturnType<typeof parseExamText> | null>(null)
   const [importing, setImporting] = useState(false)
   const [step, setStep] = useState<'paste' | 'preview' | 'done'>('paste')
+  const [dragActive, setDragActive] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleParse = () => {
     const result = parseExamText(rawText)
     setParsedResult(result)
     setStep('preview')
+  }
+
+  const handleFileUpload = async (file: File) => {
+    try {
+      const text = await file.text()
+      setRawText(text)
+    } catch (error) {
+      console.error('File read error:', error)
+    }
+  }
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (file) handleFileUpload(file)
+  }
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragActive(false)
+    const file = e.dataTransfer.files?.[0]
+    if (file) handleFileUpload(file)
+  }
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragActive(true)
+  }
+
+  const handleDragLeave = () => {
+    setDragActive(false)
   }
 
   const handleImport = async () => {
@@ -53,7 +85,7 @@ export function ImportView({ workspaceId, workspaceName, onImportComplete, onBac
               options: q.options.map((opt, idx) => ({
                 text: opt.text,
                 label: opt.label,
-                isCorrect: opt.label === q.correctAnswer,
+                isCorrect: opt.label === q.correctAnswer || (q.correctAnswer?.includes(',') && q.correctAnswer?.split(',').includes(opt.label)),
                 order: idx,
               })),
             },
@@ -114,10 +146,38 @@ export function ImportView({ workspaceId, workspaceName, onImportComplete, onBac
           <div>
             <div className="mb-4">
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                <FileText className="w-5 h-5 text-emerald-400" /> Paste Your Questions
+                <FileText className="w-5 h-5 text-emerald-400" /> Import Exam Questions
               </h2>
               <p className="text-sm text-slate-400 mt-1">
-                Paste exam questions below. Our parser will auto-detect questions, options, and answer keys.
+                Paste text or upload a file. Our parser auto-detects questions, options, answer keys, sections, case studies, and tables.
+              </p>
+            </div>
+
+            {/* File Upload Zone */}
+            <div
+              className={`mb-4 border-2 border-dashed rounded-xl p-6 text-center transition-all cursor-pointer ${
+                dragActive
+                  ? 'border-emerald-500 bg-emerald-500/5'
+                  : 'border-slate-700 bg-slate-900/30 hover:border-slate-600 hover:bg-slate-900/50'
+              }`}
+              onDrop={handleDrop}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".txt,.md,.text"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <FileUp className={`w-8 h-8 mx-auto mb-2 ${dragActive ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <p className="text-sm font-medium text-slate-300">
+                {dragActive ? 'Drop your file here' : 'Drop a .txt or .md file here, or click to browse'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Supports .txt and .markdown files
               </p>
             </div>
 
@@ -135,18 +195,16 @@ export function ImportView({ workspaceId, workspaceName, onImportComplete, onBac
                   <p>A) Option text</p>
                   <p>A. Option text</p>
                   <p>(A) Option text</p>
-                  <p>☐ ○ ● ☑ symbols</p>
                 </div>
                 <div className="bg-slate-800/50 rounded-lg p-2">
-                  <p className="font-medium text-slate-300 mb-1">Answer keys:</p>
-                  <p>Answer: B</p>
-                  <p>Correct answer: C</p>
-                  <p>[KEY: B]</p>
+                  <p className="font-medium text-slate-300 mb-1">Answer keys (inline):</p>
+                  <p>[KEY: B] &nbsp; [NUMKEY: 33.3]</p>
+                  <p>[FILLKEY: asset] &nbsp; [KEY: open]</p>
                 </div>
                 <div className="bg-slate-800/50 rounded-lg p-2">
-                  <p className="font-medium text-slate-300 mb-1">Sections:</p>
-                  <p>Section A / Section B / Section C</p>
-                  <p>Explanation: ...</p>
+                  <p className="font-medium text-slate-300 mb-1">Answer keys (bottom):</p>
+                  <p>1-B, 2-B, 3-33.3</p>
+                  <p>1. B &nbsp; 2. B &nbsp; 3. 33.3</p>
                 </div>
               </div>
             </div>
@@ -154,7 +212,29 @@ export function ImportView({ workspaceId, workspaceName, onImportComplete, onBac
             <Textarea
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
-              placeholder={`1. What is the primary purpose of financial statements?\nA) To maximize shareholder wealth\nB) To provide information about financial position\nC) To minimize tax liability\nD) To calculate dividends\n\nAnswer: B\nExplanation: Financial statements provide information about the financial position and performance of an entity.\n\n2. Which of the following is a current asset?\nA) Property\nB) Inventory\nC) Goodwill\nD) Long-term investments\n\nAnswer: B`}
+              placeholder={`ACCA PM (F5) — Performance Management
+Practice Exam — All Question Types
+---
+Section A — Objective Test Questions
+1. A company produces a single product. Budgeted sales are 10,000 units...
+A) 4,000 units
+B) 6,000 units
+C) 5,000 units
+D) 8,000 units
+[KEY: B]
+
+2. What is the margin of safety as a percentage?
+[KEY: 33.3]
+[NUMKEY: 33.3]
+
+---
+Section B — Case Study Questions
+Case Study 1: Pinefield Manufacturing
+Pinefield Manufacturing Co produces three products...
+
+---
+Answer Key:
+1-B, 2-B, 3-33.3`}
               className="min-h-[400px] bg-slate-900/30 border-slate-800 text-slate-200 font-mono text-sm placeholder-slate-600 focus-visible:ring-emerald-500"
             />
 
@@ -185,7 +265,7 @@ export function ImportView({ workspaceId, workspaceName, onImportComplete, onBac
               <h2 className="text-lg font-semibold text-white flex items-center gap-2 mb-3">
                 <Sparkles className="w-5 h-5 text-emerald-400" /> Detected Questions
               </h2>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-4 gap-3">
                 <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-3 text-center">
                   <p className="text-2xl font-bold text-emerald-400">{parsedResult.questions.length}</p>
                   <p className="text-xs text-slate-500">Questions</p>
@@ -197,6 +277,10 @@ export function ImportView({ workspaceId, workspaceName, onImportComplete, onBac
                 <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-3 text-center">
                   <p className="text-2xl font-bold text-amber-400">{parsedResult.questions.filter(q => q.correctAnswer).length}</p>
                   <p className="text-xs text-slate-500">Answer Keys</p>
+                </div>
+                <div className="bg-purple-500/5 border border-purple-500/20 rounded-xl p-3 text-center">
+                  <p className="text-2xl font-bold text-purple-400">{parsedResult.questions.filter(q => q.caseContent).length}</p>
+                  <p className="text-xs text-slate-500">Case Studies</p>
                 </div>
               </div>
             </div>
@@ -256,7 +340,7 @@ export function ImportView({ workspaceId, workspaceName, onImportComplete, onBac
                       </div>
                     )}
                     {q.caseContent && (
-                      <p className="text-xs text-blue-400 mt-1">Has case study content</p>
+                      <p className="text-xs text-blue-400 mt-1">Has case study: {q.caseTitle || 'Case Study'}</p>
                     )}
                   </CardContent>
                 </Card>

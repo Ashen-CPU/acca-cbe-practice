@@ -262,6 +262,45 @@
   pointer-events: none;
 }
 
+/* ===== Exam table styling ===== */
+.exam-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 0.8rem;
+}
+.exam-table th {
+  background: rgba(51, 65, 85, 0.5);
+  color: #e2e8f0;
+  font-weight: 600;
+  padding: 6px 10px;
+  border: 1px solid rgba(100, 116, 139, 0.3);
+  text-align: left;
+}
+.exam-table td {
+  padding: 5px 10px;
+  border: 1px solid rgba(100, 116, 139, 0.2);
+  color: #cbd5e1;
+}
+.exam-table tr:nth-child(even) td {
+  background: rgba(30, 41, 59, 0.3);
+}
+
+/* ===== Calculator cursor blink ===== */
+@keyframes calc-cursor-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+.calc-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  background: #1e293b;
+  vertical-align: text-bottom;
+  animation: calc-cursor-blink 1s step-end infinite;
+  margin-left: 1px;
+}
+
 /* ===== Heatmap cell ===== */
 .heatmap-cell {
   border-radius: 2px;

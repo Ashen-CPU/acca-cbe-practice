@@ -14,7 +14,7 @@ export type AppView =
 export type ActiveTool = 'none' | 'calculator' | 'scratchpad' | 'spreadsheet' | 'wordprocessor'
 
 export type HighlightColor = 'yellow' | 'rose' | 'sky'
-export type AnnotationMode = 'none' | 'highlight-yellow' | 'highlight-rose' | 'highlight-sky' | 'strikethrough'
+export type AnnotationMode = 'none' | 'highlight-yellow' | 'highlight-rose' | 'highlight-sky' | 'strikethrough' | 'eraser'
 
 export type QuestionStatus = 'unanswered' | 'answered' | 'flagged' | 'current'
 
