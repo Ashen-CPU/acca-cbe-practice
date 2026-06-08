@@ -20,10 +20,12 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
   const containerRef = useRef<HTMLDivElement>(null)
 
   // ─── KEYBOARD SUPPORT ─────────────────────────
+  const { activeTool } = useAppStore()
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Only handle when calculator is visible/focused
-      if (!containerRef.current?.isConnected) return
+      // Only handle when calculator is the active tool (reliable state check)
+      if (activeTool !== 'calculator') return
 
       // Don't intercept if user is typing in an input/textarea
       const target = e.target as HTMLElement
@@ -56,7 +58,7 @@ export function CalculatorTool({ floating = false, onClose }: { floating?: boole
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [expression, justEvaluated, hasError]) // Re-bind when state changes
+  }, [expression, justEvaluated, hasError, activeTool]) // Re-bind when state or tool changes
 
   // ─── EXPRESSION HANDLING ──────────────────────
   const appendToExpression = useCallback((value: string) => {
