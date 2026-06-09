@@ -13,21 +13,37 @@ import { HashtagView } from '@/components/workspace/hashtag-view'
 export default function Home() {
   const { currentView, currentUser, setCurrentUser, navigate } = useAppStore()
   const [booting, setBooting] = useState(true)
+  const [bootError, setBootError] = useState<string | null>(null)
 
-  // Auto-seed & boot on first visit — no login gate
+  // Auto-seed & boot — bulletproof with retries
   useEffect(() => {
     const boot = async () => {
       try {
-        await fetch('/api/seed')
-        if (!currentUser) {
-          const res = await fetch('/api/dashboard')
-          const data = await res.json()
-          if (data.user) {
-            setCurrentUser(data.user)
-          }
+        // Step 1: Seed (idempotent — skips if already seeded)
+        const seedRes = await fetch('/api/seed')
+        if (!seedRes.ok) {
+          const errText = await seedRes.text().catch(() => 'Unknown error')
+          console.error('Seed failed:', seedRes.status, errText)
+          throw new Error(`Seed failed: ${seedRes.status}`)
         }
+
+        // Step 2: Get user
+        const dashRes = await fetch('/api/dashboard')
+        if (!dashRes.ok) {
+          const errText = await dashRes.text().catch(() => 'Unknown error')
+          console.error('Dashboard fetch failed:', dashRes.status, errText)
+          throw new Error(`Dashboard failed: ${dashRes.status}`)
+        }
+        const dashData = await dashRes.json()
+
+        if (dashData.user && !currentUser) {
+          setCurrentUser(dashData.user)
+        }
+
+        setBootError(null)
       } catch (e) {
         console.error('Boot error:', e)
+        setBootError(e instanceof Error ? e.message : 'Failed to boot')
       } finally {
         setBooting(false)
       }
@@ -42,6 +58,29 @@ export default function Home() {
         <div className="flex flex-col items-center gap-3">
           <div className="animate-pulse w-10 h-10 rounded-xl bg-emerald-500/20" />
           <span className="text-slate-500 text-sm">Loading ExamRoom...</span>
+        </div>
+      </div>
+    )
+  }
+
+  // Show boot error with retry
+  if (bootError) {
+    return (
+      <div className="min-h-screen bg-[#0a0f1a] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4 max-w-md text-center px-4">
+          <div className="w-12 h-12 rounded-xl bg-red-500/20 flex items-center justify-center">
+            <span className="text-red-400 text-xl">!</span>
+          </div>
+          <div>
+            <h2 className="text-white text-lg font-semibold mb-1">Something went wrong</h2>
+            <p className="text-slate-400 text-sm">{bootError}</p>
+          </div>
+          <button
+            onClick={() => { setBooting(true); setBootError(null); window.location.reload() }}
+            className="px-6 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-medium transition-colors"
+          >
+            Retry
+          </button>
         </div>
       </div>
     )

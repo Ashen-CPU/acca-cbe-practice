@@ -119,8 +119,9 @@ export async function POST(request: Request) {
     }
   } catch (error) {
     console.error('CRUD create error:', error)
+    const message = error instanceof Error ? error.message : 'Failed to create record'
     return NextResponse.json(
-      { error: 'Failed to create record' },
+      { error: message, detail: String(error) },
       { status: 500 }
     )
   }

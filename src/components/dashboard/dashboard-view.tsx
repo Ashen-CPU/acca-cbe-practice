@@ -9,13 +9,13 @@ import { Progress } from '@/components/ui/progress'
 import {
   Briefcase, Receipt, BarChart3, ShieldCheck, BookOpen, Clock,
   CheckCircle2, ArrowRight, FolderOpen, Plus, TrendingUp, Target,
-  Trophy, Flame, ChevronRight, PenTool, Play, Zap, Star, Hash
+  Trophy, Flame, ChevronRight, PenTool, Play, Zap, Star, Hash, Loader2
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { motion } from 'framer-motion'
+import { useToast } from '@/hooks/use-toast'
 
 interface Chapter { id: string; name: string; workspaces: Workspace[] }
 interface Workspace { id: string; name: string; type: string; description: string | null }
@@ -48,11 +48,48 @@ const ICONS = ['Briefcase', 'Receipt', 'BarChart3', 'ShieldCheck']
 
 export function DashboardView() {
   const { currentUser, setCurrentUser, navigate, setExamAttempts, xp, level, streak, longestStreak, badges, recentTags } = useAppStore()
+  const { toast } = useToast()
   const [subjects, setSubjects] = useState<Subject[]>([])
   const [attempts, setAttempts] = useState<ExamAttemptSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [newSubject, setNewSubject] = useState({ name: '', description: '', color: '#059669', icon: 'Briefcase' })
+
+  // Fetch current user ID — guaranteed to work or show error
+  const ensureUserId = async (): Promise<string | null> => {
+    // Check Zustand store first
+    if (currentUser?.id) return currentUser.id
+
+    // Fetch from API
+    try {
+      const res = await fetch('/api/dashboard')
+      if (!res.ok) {
+        console.error('Dashboard API returned:', res.status)
+        return null
+      }
+      const data = await res.json()
+      if (data.user) {
+        setCurrentUser(data.user)
+        return data.user.id
+      }
+    } catch (e) {
+      console.error('Failed to fetch user:', e)
+    }
+    return null
+  }
+
+  const refreshSubjects = async () => {
+    try {
+      const dashRes = await fetch('/api/dashboard')
+      if (dashRes.ok) {
+        const dashData = await dashRes.json()
+        setSubjects(dashData.subjects || [])
+      }
+    } catch (e) {
+      console.error('Failed to refresh subjects:', e)
+    }
+  }
 
   useEffect(() => {
     const fetchData = async () => {
@@ -63,8 +100,8 @@ export function DashboardView() {
         ])
         const dashData = await dashRes.json()
         setSubjects(dashData.subjects || [])
-        
-        // Auto-set currentUser if not in store (e.g. fresh browser after login removal)
+
+        // Auto-set currentUser if not in store
         if (!currentUser && dashData.user) {
           setCurrentUser(dashData.user)
         }
@@ -76,51 +113,68 @@ export function DashboardView() {
         }
       } catch (error) {
         console.error('Failed to fetch dashboard:', error)
+        toast({ title: 'Error', description: 'Failed to load dashboard data', variant: 'destructive' })
       } finally {
         setLoading(false)
       }
     }
     fetchData()
-  }, [currentUser, setExamAttempts])
+  }, [currentUser, setExamAttempts]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCreateSubject = async () => {
-    if (!newSubject.name.trim()) return
+    if (!newSubject.name.trim()) {
+      toast({ title: 'Name required', description: 'Please enter a subject name', variant: 'destructive' })
+      return
+    }
+
+    setCreating(true)
     try {
-      // Ensure we have a user — fetch from API if not in store
-      let userId = currentUser?.id
+      // Get user ID — with visible feedback on failure
+      const userId = await ensureUserId()
       if (!userId) {
-        const userRes = await fetch('/api/dashboard')
-        const userData = await userRes.json()
-        if (userData.user) {
-          setCurrentUser(userData.user)
-          userId = userData.user.id
-        }
+        toast({
+          title: 'Not connected',
+          description: 'Could not connect to database. Please refresh the page.',
+          variant: 'destructive',
+        })
+        return
       }
-      if (!userId) return
+
+      console.log('Creating subject:', { userId, ...newSubject })
 
       const res = await fetch('/api/crud', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'createSubject',
-          data: { userId, ...newSubject },
+          data: { userId, name: newSubject.name.trim(), description: newSubject.description.trim() || null, color: newSubject.color, icon: newSubject.icon },
         }),
       })
+
+      const resData = await res.json().catch(() => ({}))
+
       if (res.ok) {
         setCreateOpen(false)
         setNewSubject({ name: '', description: '', color: '#059669', icon: 'Briefcase' })
-        // Refresh
-        const dashRes = await fetch('/api/dashboard')
-        const dashData = await dashRes.json()
-        setSubjects(dashData.subjects || [])
+        await refreshSubjects()
+        toast({ title: 'Subject created!', description: `${newSubject.name} has been added to your bookshelf` })
       } else {
-        const errData = await res.json().catch(() => ({}))
-        console.error('Create subject failed:', errData)
-        alert('Failed to create subject: ' + (errData.error || 'Unknown error'))
+        console.error('Create subject API error:', res.status, resData)
+        toast({
+          title: 'Failed to create subject',
+          description: resData.error || `Server error (${res.status})`,
+          variant: 'destructive',
+        })
       }
     } catch (error) {
       console.error('Create subject error:', error)
-      alert('Failed to create subject. Please try again.')
+      toast({
+        title: 'Network error',
+        description: 'Could not reach the server. Please check your connection.',
+        variant: 'destructive',
+      })
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -180,6 +234,7 @@ export function DashboardView() {
                       onChange={(e) => setNewSubject(p => ({ ...p, name: e.target.value }))}
                       placeholder="e.g., Management Accounting"
                       className="bg-slate-800 border-slate-700 text-white"
+                      autoFocus
                     />
                   </div>
                   <div className="space-y-2">
@@ -226,8 +281,16 @@ export function DashboardView() {
                       })}
                     </div>
                   </div>
-                  <Button onClick={handleCreateSubject} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white" disabled={!newSubject.name.trim()}>
-                    Create Subject
+                  <Button
+                    onClick={handleCreateSubject}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white"
+                    disabled={!newSubject.name.trim() || creating}
+                  >
+                    {creating ? (
+                      <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Creating...</>
+                    ) : (
+                      'Create Subject'
+                    )}
                   </Button>
                 </div>
               </DialogContent>
@@ -386,7 +449,6 @@ export function DashboardView() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {subjects.map((subject, idx) => {
             const IconComp = iconMap[subject.icon || 'Briefcase'] || Briefcase
-            const totalWs = subject.chapters.reduce((a, c) => a + c.workspaces.length, 0)
             const practiceCount = subject.chapters.reduce((a, c) => a + c.workspaces.filter(w => w.type === 'PRACTICE').length, 0)
             const notebookCount = subject.chapters.reduce((a, c) => a + c.workspaces.filter(w => w.type === 'NOTEBOOK').length, 0)
             const subjectAttempts = attempts.filter(a => a.workspace?.chapter?.subject?.name === subject.name)
