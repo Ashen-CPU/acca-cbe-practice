@@ -47,7 +47,7 @@ const COLORS = [
 const ICONS = ['Briefcase', 'Receipt', 'BarChart3', 'ShieldCheck']
 
 export function DashboardView() {
-  const { currentUser, navigate, setExamAttempts, xp, level, streak, longestStreak, badges, recentTags } = useAppStore()
+  const { currentUser, setCurrentUser, navigate, setExamAttempts, xp, level, streak, longestStreak, badges, recentTags } = useAppStore()
   const [subjects, setSubjects] = useState<Subject[]>([])
   const [attempts, setAttempts] = useState<ExamAttemptSummary[]>([])
   const [loading, setLoading] = useState(true)
@@ -64,6 +64,11 @@ export function DashboardView() {
         const dashData = await dashRes.json()
         setSubjects(dashData.subjects || [])
         
+        // Auto-set currentUser if not in store (e.g. fresh browser after login removal)
+        if (!currentUser && dashData.user) {
+          setCurrentUser(dashData.user)
+        }
+
         if (attemptRes.ok) {
           const attemptData = await attemptRes.json()
           setAttempts(attemptData)
@@ -79,14 +84,26 @@ export function DashboardView() {
   }, [currentUser, setExamAttempts])
 
   const handleCreateSubject = async () => {
-    if (!newSubject.name.trim() || !currentUser) return
+    if (!newSubject.name.trim()) return
     try {
+      // Ensure we have a user — fetch from API if not in store
+      let userId = currentUser?.id
+      if (!userId) {
+        const userRes = await fetch('/api/dashboard')
+        const userData = await userRes.json()
+        if (userData.user) {
+          setCurrentUser(userData.user)
+          userId = userData.user.id
+        }
+      }
+      if (!userId) return
+
       const res = await fetch('/api/crud', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'createSubject',
-          data: { userId: currentUser.id, ...newSubject },
+          data: { userId, ...newSubject },
         }),
       })
       if (res.ok) {
@@ -96,9 +113,14 @@ export function DashboardView() {
         const dashRes = await fetch('/api/dashboard')
         const dashData = await dashRes.json()
         setSubjects(dashData.subjects || [])
+      } else {
+        const errData = await res.json().catch(() => ({}))
+        console.error('Create subject failed:', errData)
+        alert('Failed to create subject: ' + (errData.error || 'Unknown error'))
       }
     } catch (error) {
       console.error('Create subject error:', error)
+      alert('Failed to create subject. Please try again.')
     }
   }
 
