@@ -3,9 +3,10 @@ import { db } from '@/lib/db'
 
 export async function GET() {
   try {
-    // Check if data already exists
+    // Check if user already exists
     const existingUser = await db.user.findFirst()
     if (existingUser) {
+      console.log('[Seed API] User already exists:', existingUser.id)
       return NextResponse.json({ message: 'Data already seeded', userId: existingUser.id })
     }
 
@@ -469,6 +470,7 @@ Sarah has no other income or deductions.`
       },
     })
 
+    console.log('[Seed API] Database seeded successfully, userId:', user.id)
     return NextResponse.json({ 
       message: 'Database seeded successfully', 
       userId: user.id,
@@ -480,7 +482,8 @@ Sarah has no other income or deductions.`
       }
     })
   } catch (error) {
-    console.error('Seed error:', error)
-    return NextResponse.json({ error: 'Failed to seed database' }, { status: 500 })
+    console.error('[Seed API] Error:', error)
+    const message = error instanceof Error ? error.message : 'Failed to seed database'
+    return NextResponse.json({ error: message, detail: String(error) }, { status: 500 })
   }
 }

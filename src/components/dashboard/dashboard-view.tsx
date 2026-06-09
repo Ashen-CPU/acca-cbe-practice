@@ -56,25 +56,31 @@ export function DashboardView() {
   const [creating, setCreating] = useState(false)
   const [newSubject, setNewSubject] = useState({ name: '', description: '', color: '#059669', icon: 'Briefcase' })
 
-  // Fetch current user ID — guaranteed to work or show error
+  // Fetch current user ID — tries multiple strategies to resolve the user
   const ensureUserId = async (): Promise<string | null> => {
-    // Check Zustand store first
-    if (currentUser?.id) return currentUser.id
+    // Strategy 1: Check Zustand store (may be hydrated from localStorage)
+    if (currentUser?.id) {
+      console.log('[ensureUserId] Found in Zustand store:', currentUser.id)
+      return currentUser.id
+    }
 
-    // Fetch from API
+    // Strategy 2: Fetch from dashboard API
     try {
+      console.log('[ensureUserId] Fetching from /api/dashboard...')
       const res = await fetch('/api/dashboard')
       if (!res.ok) {
-        console.error('Dashboard API returned:', res.status)
+        const errText = await res.text().catch(() => '')
+        console.error('[ensureUserId] Dashboard API returned:', res.status, errText)
         return null
       }
       const data = await res.json()
       if (data.user) {
+        console.log('[ensureUserId] Got user from API:', data.user.id)
         setCurrentUser(data.user)
         return data.user.id
       }
     } catch (e) {
-      console.error('Failed to fetch user:', e)
+      console.error('[ensureUserId] Failed to fetch user:', e)
     }
     return null
   }
@@ -91,35 +97,48 @@ export function DashboardView() {
     }
   }
 
+  // Fetch dashboard data — runs ONCE on mount (no dependency on currentUser to avoid re-runs)
   useEffect(() => {
+    let cancelled = false
     const fetchData = async () => {
       try {
-        const [dashRes, attemptRes] = await Promise.all([
-          fetch('/api/dashboard'),
-          fetch(`/api/exam-attempt?userId=${currentUser?.id || ''}`),
-        ])
+        const dashRes = await fetch('/api/dashboard')
+        if (!dashRes.ok) {
+          const errText = await dashRes.text().catch(() => '')
+          console.error('[Dashboard] /api/dashboard returned:', dashRes.status, errText)
+          throw new Error(`Dashboard API error: ${dashRes.status}`)
+        }
         const dashData = await dashRes.json()
+        if (cancelled) return
+
         setSubjects(dashData.subjects || [])
 
-        // Auto-set currentUser if not in store
-        if (!currentUser && dashData.user) {
+        // Always set currentUser from API response (fresh from DB)
+        if (dashData.user) {
           setCurrentUser(dashData.user)
         }
 
-        if (attemptRes.ok) {
-          const attemptData = await attemptRes.json()
-          setAttempts(attemptData)
-          setExamAttempts(attemptData)
+        // Fetch attempts with the user ID from the API response
+        const userId = dashData.user?.id
+        if (userId) {
+          const attemptRes = await fetch(`/api/exam-attempt?userId=${userId}`)
+          if (attemptRes.ok && !cancelled) {
+            const attemptData = await attemptRes.json()
+            setAttempts(attemptData)
+            setExamAttempts(attemptData)
+          }
         }
       } catch (error) {
-        console.error('Failed to fetch dashboard:', error)
+        if (cancelled) return
+        console.error('[Dashboard] Failed to fetch:', error)
         toast({ title: 'Error', description: 'Failed to load dashboard data', variant: 'destructive' })
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
     fetchData()
-  }, [currentUser, setExamAttempts]) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { cancelled = true }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCreateSubject = async () => {
     if (!newSubject.name.trim()) {
@@ -129,48 +148,59 @@ export function DashboardView() {
 
     setCreating(true)
     try {
-      // Get user ID — with visible feedback on failure
+      // Step 1: Resolve user ID with detailed logging
       const userId = await ensureUserId()
       if (!userId) {
+        console.error('[CreateSubject] No user ID available — DB may be down')
         toast({
-          title: 'Not connected',
-          description: 'Could not connect to database. Please refresh the page.',
+          title: 'Connection failed',
+          description: 'Could not connect to the database. Please check your internet connection and refresh the page.',
           variant: 'destructive',
         })
         return
       }
 
-      console.log('Creating subject:', { userId, ...newSubject })
+      console.log('[CreateSubject] Creating with userId:', userId, 'name:', newSubject.name)
 
+      // Step 2: Call the API
       const res = await fetch('/api/crud', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'createSubject',
-          data: { userId, name: newSubject.name.trim(), description: newSubject.description.trim() || null, color: newSubject.color, icon: newSubject.icon },
+          data: {
+            userId,
+            name: newSubject.name.trim(),
+            description: newSubject.description.trim() || null,
+            color: newSubject.color,
+            icon: newSubject.icon,
+          },
         }),
       })
 
-      const resData = await res.json().catch(() => ({}))
+      const resData = await res.json().catch(() => ({ raw: 'non-json response' }))
+      console.log('[CreateSubject] API response:', res.status, resData)
 
       if (res.ok) {
+        // Success — close dialog, reset form, refresh list
+        const createdName = newSubject.name.trim()
         setCreateOpen(false)
         setNewSubject({ name: '', description: '', color: '#059669', icon: 'Briefcase' })
         await refreshSubjects()
-        toast({ title: 'Subject created!', description: `${newSubject.name} has been added to your bookshelf` })
+        toast({ title: 'Subject created!', description: `${createdName} has been added to your bookshelf` })
       } else {
-        console.error('Create subject API error:', res.status, resData)
+        console.error('[CreateSubject] API error:', res.status, resData)
         toast({
           title: 'Failed to create subject',
-          description: resData.error || `Server error (${res.status})`,
+          description: resData.error || `Server error (${res.status}). Please try again.`,
           variant: 'destructive',
         })
       }
     } catch (error) {
-      console.error('Create subject error:', error)
+      console.error('[CreateSubject] Network error:', error)
       toast({
         title: 'Network error',
-        description: 'Could not reach the server. Please check your connection.',
+        description: 'Could not reach the server. Please check your internet connection.',
         variant: 'destructive',
       })
     } finally {

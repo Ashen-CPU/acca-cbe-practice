@@ -19,11 +19,24 @@ export async function POST(request: Request) {
       case 'createSubject': {
         const { userId, name, description, color, icon } = data
         if (!userId || !name) {
+          console.error('[CRUD createSubject] Missing userId or name:', { userId, name })
           return NextResponse.json(
             { error: 'userId and name are required' },
             { status: 400 }
           )
         }
+        console.log('[CRUD createSubject] Creating subject:', { userId, name, color, icon })
+
+        // Verify user exists before creating subject
+        const user = await db.user.findUnique({ where: { id: userId } })
+        if (!user) {
+          console.error('[CRUD createSubject] User not found:', userId)
+          return NextResponse.json(
+            { error: `User not found (id: ${userId}). The database may need to be seeded.` },
+            { status: 404 }
+          )
+        }
+
         const subject = await db.subject.create({
           data: {
             userId,
@@ -33,6 +46,7 @@ export async function POST(request: Request) {
             ...(icon !== undefined && { icon }),
           },
         })
+        console.log('[CRUD createSubject] Created:', subject.id)
         return NextResponse.json(subject, { status: 201 })
       }
 
